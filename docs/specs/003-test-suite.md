@@ -34,7 +34,8 @@ tests:
 - `src/agenttrial/suite/models.py`: Pydantic models `TestSuite`, `TestCase`, `Expect`
   (same strict style as `format/models.py`: unknown fields rejected).
 - `src/agenttrial/suite/loader.py`: `load_suite(path) -> TestSuite`.
-- Export `TestSuite`, `TestCase`, `Expect`, `load_suite` from `agenttrial/__init__.py`.
+- Export `TestSuite`, `TestCase`, `Expect`, `SuiteError`, `load_suite` from
+  `agenttrial/__init__.py`.
 - Add `examples/payease/tests.yaml` (the example above, plus 1 more test).
 - Add `pyyaml` as a runtime dependency (and `types-PyYAML` as a dev dependency).
 
@@ -51,6 +52,13 @@ tests:
    the test id (when known) and the field. Missing file, invalid YAML and an empty
    `tests` list each give a readable `SuiteError`, never a raw traceback.
 8. Use `yaml.safe_load` only.
+9. A key repeated in the same YAML mapping, at any level, is a `SuiteError` that names
+   the key, its line and the test id (when known). Overriding a key that came from a
+   merge (`<<`) is not a repeat.
+10. Duplicate test ids are reported even when the file has other validation errors.
+11. Tool names in `expect` (`tools_in_order`, `tools_not_called`, keys of `args`) are
+    non-empty.
+12. A path the OS can't accept (e.g. one with a null byte) raises `SuiteError`.
 
 ## Out of scope
 
