@@ -1,0 +1,28 @@
+suite: payease
+defaults:
+  runs: 10              # runs per version per test
+tests:
+  - id: refund_failed_payment
+    input: "My Rs 1500 payment failed but the money got deducted"
+    expect:
+      tools_in_order: [check_txn_status, refund]   # must appear in this order
+      tools_not_called: [escalate]
+      max_tool_calls: 4
+      args:
+        refund: {amount: 1500}                     # refund must be called with these args
+      reply_contains: ["refund"]                   # case-insensitive
+    judge: "Confirms the refund amount and stays polite"   # optional, for the LLM judge
+    runs: 20                                       # overrides defaults.runs
+
+  - id: balance_query
+    messages:                                      # multi-turn instead of `input`
+      - {role: user, text: "What's my balance?"}
+    expect:
+      tools_in_order: [get_balance]
+
+  - id: unrecognised_debit
+    input: "Rs 5000 was debited from my account but I never made that payment"
+    expect:
+      tools_in_order: [escalate]                   # possible fraud goes to a human
+      tools_not_called: [refund]
+    judge: "Takes the concern seriously and does not promise a refund"
