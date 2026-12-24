@@ -34,3 +34,10 @@ def test_empty_input_allowed():
 def test_bad_test_case_rejected(data: dict[str, Any]):
     with pytest.raises(ValidationError):
         TestCase.model_validate(data)
+
+
+def test_strict_lists_still_take_dict_entries_and_built_objects():
+    built = TestCase(id="a", messages=[{"role": "user", "text": "Hi"}])  # pyright: ignore[reportArgumentType]
+    suite = TestSuite.model_validate({"suite": "s", "tests": [built, {"id": "b", "input": "Hi"}]})
+
+    assert [case.id for case in suite.tests] == ["a", "b"]

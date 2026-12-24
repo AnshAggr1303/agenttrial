@@ -42,3 +42,24 @@ def test_every_problem_gets_its_own_clean_line(tmp_path: Path):
     ]
     assert "Value error" not in message
     assert "pydantic.dev" not in message
+
+
+@pytest.mark.parametrize(
+    ("text", "field"),
+    [
+        ("suite: s\ntests: !!set {refund}\n", "tests"),
+        ("suite: s\ntests:\n  - {id: a, messages: !!set {hi}}\n", "test 'a': messages"),
+        *(
+            (
+                f"suite: s\ntests:\n  - {{id: a, input: Hi, expect: {{{name}: !!set {{x, y}}}}}}\n",
+                f"test 'a': expect.{name}",
+            )
+            for name in ("tools_in_order", "tools_not_called", "reply_contains")
+        ),
+    ],
+    ids=["tests", "messages", "tools_in_order", "tools_not_called", "reply_contains"],
+)
+def test_yaml_set_is_not_a_list(tmp_path: Path, text: str, field: str):
+    # A set has no order, and order is what several of these fields are about.
+    lines = message_for(tmp_path, text).splitlines()[1:]
+    assert [line.strip() for line in lines] == [f"{field}: Input should be a valid list"]

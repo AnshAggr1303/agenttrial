@@ -30,12 +30,14 @@ class _Defaults(_Model):
     runs: _Runs | None = None
 
 
+# List fields are strict: lax mode also takes a set (YAML's !!set), which has no order
+# and can't be indexed when reporting errors. Items are still validated as usual.
 class Expect(_Model):
-    tools_in_order: list[str] = Field(default_factory=list)
-    tools_not_called: list[str] = Field(default_factory=list)
+    tools_in_order: list[str] = Field(default_factory=list, strict=True)
+    tools_not_called: list[str] = Field(default_factory=list, strict=True)
     max_tool_calls: int | None = Field(default=None, strict=True, ge=0)
     args: dict[str, dict[str, Any]] = Field(default_factory=dict)  # tool name -> its args
-    reply_contains: list[str] = Field(default_factory=list)  # matched ignoring case
+    reply_contains: list[str] = Field(default_factory=list, strict=True)  # matched ignoring case
 
     @model_validator(mode="after")
     def _tool_cannot_be_both(self) -> Self:
@@ -50,7 +52,7 @@ class TestCase(_Model):
 
     id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     input: str | None = None
-    messages: list[_Message] | None = Field(default=None, min_length=1)
+    messages: list[_Message] | None = Field(default=None, strict=True, min_length=1)
     expect: Expect | None = None
     judge: str | None = None
     runs: _Runs | None = None
@@ -74,7 +76,7 @@ class TestSuite(_Model):
 
     suite: str = Field(min_length=1)
     defaults: _Defaults | None = None
-    tests: list[TestCase] = Field(min_length=1)
+    tests: list[TestCase] = Field(strict=True, min_length=1)
 
     @model_validator(mode="after")
     def _unique_ids(self) -> Self:
