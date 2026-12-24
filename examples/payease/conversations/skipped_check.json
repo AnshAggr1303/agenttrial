@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "conv_skipped_check",
+  "mode": "text",
+  "agent_version": "v2-shorter-prompt",
+  "test_id": "refund_failed_payment",
+  "run_index": 0,
+  "turns": [
+    {"role": "user", "text": "My Rs 1500 payment failed but the money got deducted", "started_ms": 0},
+    {
+      "role": "agent",
+      "text": "Sorry about that, I've refunded Rs 1500.",
+      "tool_calls": [
+        {"name": "refund", "args": {"txn_id": "TXN889", "amount": 1500}, "result": {"ok": true}, "latency_ms": 330}
+      ],
+      "started_ms": 110,
+      "latency_ms": 980,
+      "tokens": {"input": 640, "output": 41}
+    }
+  ],
+  "outcome": {"ended_by": "agent"},
+  "cost_usd": 0.0022
+}

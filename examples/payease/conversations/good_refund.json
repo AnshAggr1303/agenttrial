@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "conv_good_refund",
+  "mode": "text",
+  "agent_version": "v1",
+  "test_id": "refund_failed_payment",
+  "run_index": 0,
+  "turns": [
+    {"role": "user", "text": "My Rs 1500 payment failed but the money got deducted", "started_ms": 0},
+    {
+      "role": "agent",
+      "text": "I checked the transaction. It failed, so I've refunded Rs 1500.",
+      "tool_calls": [
+        {"name": "check_txn_status", "args": {"txn_id": "TXN889"}, "result": {"status": "failed", "refund_eligible": true}, "latency_ms": 210},
+        {"name": "refund", "args": {"txn_id": "TXN889", "amount": 1500}, "result": {"ok": true}, "latency_ms": 340}
+      ],
+      "started_ms": 120,
+      "latency_ms": 1450,
+      "tokens": {"input": 812, "output": 64}
+    }
+  ],
+  "outcome": {"ended_by": "agent"},
+  "cost_usd": 0.0031
+}

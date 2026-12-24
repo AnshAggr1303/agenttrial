@@ -1,0 +1,44 @@
+# AgentTrial
+
+**Put every agent change on trial.** Run your agent many times on the old and new
+version, and get one verdict per test: **real regression**, **noise**, or **run more**,
+plus how its behavior and cost changed.
+
+> Status: pre-alpha. The common format is in; the runner and verdict engine are next.
+
+## Why
+
+Agents are random. The same agent can pass a test 15 times out of 20 today and
+12 out of 20 tomorrow with nothing changed. A plain pass rate can't tell a real
+regression from luck. AgentTrial can.
+
+```
+test_refund_duplicate   REGRESSION   19/20 → 11/20   path: skipped check_txn_status   cost +8%
+test_balance_query      NOISE        17/20 → 16/20
+test_refund_happy       PASS         20/20 → 20/20
+→ exit 1 (1 regression)
+```
+*(target output for v0.1)*
+
+## Roadmap
+
+| Version | Goal |
+| --- | --- |
+| v0.1 | Prove it: YAML tests, N runs old vs new, statistical verdict, path diff, cost, CLI + CI |
+| v0.2 | Make it cheap: replay tool results, stop runs early, calibrated judges |
+| v0.3 | Close the loop: import traces, failures become tests, fix proposals |
+| v1.0 | Autopilot: run on an agent copy, cost optimizer, auto-rollback, cloud |
+
+## Develop
+
+```bash
+uv sync               # create .venv and install dev tools
+uv run pre-commit install
+./scripts/verify.sh   # lint, format, types, tests
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the design decisions in [docs/adr](docs/adr).
+
+## License
+
+[Apache 2.0](LICENSE)

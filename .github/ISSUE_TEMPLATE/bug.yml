@@ -1,0 +1,28 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: ["type/bug", "needs-triage"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you ran, what you expected, what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. agenttrial run ...\n2. ..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AgentTrial and Python version
+      placeholder: "agenttrial 0.0.1, Python 3.12"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or logs
+      render: shell

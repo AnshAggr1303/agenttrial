@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "conv_crash",
+  "mode": "text",
+  "agent_version": "v2-shorter-prompt",
+  "test_id": "refund_failed_payment",
+  "run_index": 1,
+  "turns": [
+    {"role": "user", "text": "My Rs 1500 payment failed but the money got deducted", "started_ms": 0},
+    {
+      "role": "agent",
+      "tool_calls": [
+        {"name": "check_txn_status", "args": {"txn_id": "TXN889"}, "error": "TimeoutError: payments API took longer than 10s", "latency_ms": 10000}
+      ],
+      "started_ms": 115
+    }
+  ],
+  "outcome": {"ended_by": "error", "error": "TimeoutError: payments API took longer than 10s"}
+}

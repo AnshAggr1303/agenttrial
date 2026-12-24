@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "TaskCompleted": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 .claude/hooks/verify_on_complete.py" }
+        ]
+      }
+    ]
+  }
+}
