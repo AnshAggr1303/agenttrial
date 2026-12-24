@@ -17,7 +17,10 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Testing",
 ]
-dependencies = ["pydantic>=2.7"]
+dependencies = [
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/AnshAggr1303/agenttrial"
@@ -37,6 +40,7 @@ dev = [
     "ruff>=0.6",
     "pyright>=1.1.380",
     "pre-commit>=3.7",
+    "types-pyyaml>=6.0",
 ]
 
 [tool.ruff]
