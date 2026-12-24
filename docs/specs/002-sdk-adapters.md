@@ -9,19 +9,23 @@
 ```python
 import agenttrial
 
+
 @agenttrial.tool
 def check_txn_status(txn_id: str) -> dict:
     return payments_api.status(txn_id)
+
 
 @agenttrial.tool
 async def refund(txn_id: str, amount: int) -> dict:
     return await payments_api.refund(txn_id, amount)
 
+
 @agenttrial.agent(version="v2-shorter-prompt")
 async def payease_bot(messages: list[dict]) -> str:
-    ...                                   # the developer's normal agent code
+    ...  # the developer's normal agent code
     agenttrial.record_usage(input_tokens=812, output_tokens=64, cost_usd=0.0031)
     return reply
+
 
 conv = await payease_bot.run([{"role": "user", "text": "My payment failed"}])
 # conv is a Conversation: user turn, agent turn with both tool calls in order,
