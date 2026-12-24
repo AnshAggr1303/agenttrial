@@ -16,4 +16,6 @@ For each feature:
 5. When workers finish, run the **verifier**, then the **judge**.
 6. If either fails, send the exact failure back to the worker. After two failed
    loops on a task, stop and report to the human.
-7. Finish with a short summary: what changed, test results, judge verdict, open risks.
+7. When both pass, open one PR per feature (`gh pr create`, judge verdict in the body)
+   and run `gh pr merge --auto --squash`.
+8. Finish with a short summary: PR link, what changed, test results, judge verdict, open risks.

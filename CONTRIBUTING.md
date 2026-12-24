@@ -15,7 +15,7 @@ uv run pre-commit install
 1. Pick an issue (start with `good first issue`) and comment that you're on it.
 2. Branch from `main`, keep the PR small (aim for under ~400 changed lines).
 3. Open a PR that says `Closes #<issue>` and fills in the template.
-4. CI must be green and a maintainer must approve. We squash-merge.
+4. CI must be green and a maintainer reviews and merges your PR. We squash-merge.
 
 ## Rules
 

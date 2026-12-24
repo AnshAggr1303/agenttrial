@@ -1,1 +1,3 @@
+# Requests a review from the maintainer on outside PRs. Not a required approval:
+# the maintainer's own PRs auto-merge once CI is green.
 * @AnshAggr1303
