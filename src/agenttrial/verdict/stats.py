@@ -123,6 +123,28 @@ def runs_needed(
     return min(max(estimate, old_n + 1, new_n + 1), MAX_RUNS)
 
 
+def _survives_outage(
+    label: Label,
+    counts: tuple[int, int, int, int],
+    old_unjudged: int,
+    new_unjudged: int,
+    level: float,
+) -> bool:
+    """Whether a REGRESSION or IMPROVEMENT holds whatever the judge's outage hid.
+
+    A failed check needs no judge, so an outage leaves mostly failures behind.
+    """
+    old_passes, old_n, new_passes, new_n = counts
+    old_all, new_all = old_n + old_unjudged, new_n + new_unjudged
+    low, high = newcombe(
+        old_passes + old_unjudged, old_all, new_passes + new_unjudged, new_all, level
+    )
+    if label == "REGRESSION":
+        return high < 0
+    # Passes too: an outage of the old version's calls can't be undone by counting fails.
+    return low > 0 and newcombe(old_passes, old_all, new_passes, new_all, level)[0] > 0
+
+
 def classify(
     old_passes: int,
     old_n: int,
@@ -133,20 +155,25 @@ def classify(
     margin: float = 0.20,
     min_valid_runs: int = 5,
     tests: int = 1,
+    old_unjudged: int = 0,
+    new_unjudged: int = 0,
 ) -> Label:
-    """Rules 1 to 6 of spec 006. `old_n` and `new_n` count valid runs.
+    """Rules 1 to 6 and 16 to 20 of spec 006. `old_n` and `new_n` count valid runs.
 
-    `tests` is how many tests are corrected for (Bonferroni); 1 means none.
+    `tests` is how many tests are corrected for (Bonferroni); 1 means none. The
+    unjudged runs passed their checks, but the judge errored on them.
     """
     if min(old_n, new_n) < min_valid_runs:
         return "INSUFFICIENT_DATA"
     counts = (old_passes, old_n, new_passes, new_n)
     # Calling a change real is corrected for the number of tests...
-    low, high = newcombe(*counts, corrected_confidence(confidence, tests))
-    if high < 0:
-        return "REGRESSION"
-    if low > 0:
-        return "IMPROVEMENT"
+    level = corrected_confidence(confidence, tests)
+    low, high = newcombe(*counts, level)
+    if high < 0 or low > 0:
+        label: Label = "REGRESSION" if high < 0 else "IMPROVEMENT"
+        held = _survives_outage(label, counts, old_unjudged, new_unjudged, level)
+        # Never NO_CHANGE: there is something to see, once the runs are judged.
+        return label if held else "RUN_MORE"
     # ...but calling a test safe is not: that would only get harder with more tests.
     low, _ = newcombe(*counts, confidence)
     return "NO_CHANGE" if low >= -margin else "RUN_MORE"

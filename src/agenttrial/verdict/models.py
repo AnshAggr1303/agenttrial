@@ -21,6 +21,7 @@ class VersionStats(_Model):
     passes: int
     valid_runs: int  # passed or failed
     errors: int  # never part of a rate or a mean
+    unjudged: int  # those of the errors that passed their checks: the judge errored
     pass_rate: float | None
     pass_at_k: float | None
     error_rate: float | None

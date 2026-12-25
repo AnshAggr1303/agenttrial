@@ -32,6 +32,23 @@ runs gives `INSUFFICIENT_DATA`. The defaults are 95% confidence and a margin of 
 - **Errors are left out of pass rates.** A run that crashed, or that the judge couldn't
   grade, says nothing about whether the answer was good. Errors are counted and shown,
   with a warning when the new error rate is at least 20 points above the old one.
+- **A safeguard against judge outages.** A run that fails a check stays `fail` when the
+  judge errors, while a run that passed its checks becomes `error` and is left out
+  (spec 006, rule 13). So an outage leaves mostly failures. Without a safeguard, two
+  identical versions (p = 0.8, 20 runs) get a false `REGRESSION` 37% of the time if all of
+  the new version's judge calls fail, against 2.3% without an outage. So the *unjudged* runs
+  (passed their checks, judge errored) are filled in before a change is called real:
+  - `REGRESSION` must also hold with them counted as passes.
+  - `IMPROVEMENT` must also hold with them counted as passes and as fails. Counting them as
+    fails can't stop a false improvement caused by an outage of the old version's calls,
+    which stays at 37%; counting them as passes brings it to 2.3%.
+  - A label that doesn't hold becomes `RUN_MORE`, with the advice to score again. Good judge
+    answers are cached if the judge has an identity, so only the missing ones are asked.
+
+  With it, an outage adds no false alarms: for these versions, with a judge that would pass
+  every run, both kinds stay at or below 2.3% at every outage level. A drop from 0.95 to
+  0.55 that the checks see is still found 89.0% of the time when the new version's judge
+  calls fail.
 - **pass^k**, the chance that k runs in a row all pass, is estimated as
   C(passes, k) / C(valid runs, k). This is unbiased, while (pass rate)^k is too high on
   average. For 19/20 and k = 5 it gives 0.75, not 0.77.
@@ -79,19 +96,33 @@ Adaptive runs, which add runs only to undecided tests, are planned (issue #15).
 ## Consequences
 The limits to know about:
 
-- **A judge outage can cause a false `REGRESSION`.** While the judge is down, a run that
-  failed a check stays `fail`, but a run that passed its checks becomes `error` and is left
-  out (spec 006, rule 13), so the runs that remain are mostly or entirely failures. Take two
-  identical versions, 20 runs each, a suite of one test, a judge that would pass every run,
-  and calls that fail for the new version only. With a check pass rate of 0.8, the chance of
-  a false `REGRESSION` is 2.3% without an outage, 3.3% if 10% of the calls fail, 5.3% at
-  25%, 14% at 50% and 37% at 100%. With 0.7 it reaches 76% at 100%. An outage during the old
-  version's judge calls works the other way: it can hide a regression or show a false
-  `IMPROVEMENT`. So check `error_warning` and the error counts, recheck a `REGRESSION` that
-  has the warning, and score again after the outage (good judge answers are cached if the
-  judge has an identity, so only the missing ones are asked again). Outages that add less
-  than 20 points of errors give no warning. This only concerns tests that have both checks
-  and a judge.
+- **The safeguard does not cover everything.** It withholds labels; it can't bring back
+  what the judge never said. The figures are exact, at 20 runs per version, for a suite of
+  one test, with calls of one version failing at random.
+  - *An outage of the old version's judge calls can hide a real drop*, and `error_warning`
+    doesn't show it, since it only looks for more errors in the new version. The drop can
+    even show as `NO_CHANGE`. With a judge that passes every run:
+
+    | Old calls failing | 0.95 to 0.55 called `REGRESSION` | 0.8 to 0.5 called `NO_CHANGE` |
+    | --- | --- | --- |
+    | none | 89% | 0.5% |
+    | 25% | 77% | 1.6% |
+    | 50% | 53% | 4.9% |
+    | 75% | 16% | 16% |
+    | 100% | 0% | 11% |
+
+    With all calls failing it is mostly `INSUFFICIENT_DATA`.
+  - *A drop that only the judge sees* is also found less often when the new version's
+    judge calls fail.
+  - *A real improvement is mostly withheld* when the new version's judge calls fail. A rise
+    from 0.55 to 0.95 is called an `IMPROVEMENT` 89% of the time without an outage, 59% with
+    10% of the calls failing and 18.5% with 25%. Otherwise it shows as `RUN_MORE` or
+    `NO_CHANGE`.
+  - *Calls must fail at random.* If the judge errors exactly on the runs it would have
+    failed (say a prompt that makes it crash), a `REGRESSION` can still be wrong.
+
+  So look at the error and unjudged counts of both versions, and score again before trusting
+  any label from a run with an outage.
 - **Runs are assumed independent.** Identical runs share one cached judge answer
   (spec 005), so one wrong judge answer counts for several runs. Rate limits or outages
   that hit several runs together also break independence.

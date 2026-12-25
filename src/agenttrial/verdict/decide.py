@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from fractions import Fraction
+from functools import partial
 
 from agenttrial.evals import RunScore, ScoreReport
 from agenttrial.format import Conversation
@@ -142,6 +143,8 @@ def _stats(side: Scored, k: int) -> VersionStats:
         passes=passes,
         valid_runs=len(valid),
         errors=errors,
+        # By what happened, never by the error text: that is free-form.
+        unjudged=sum(score.status == "error" and not run.errored for run, score in side),
         pass_rate=passes / len(valid) if valid else None,
         pass_at_k=pass_at_k(passes, len(valid), k),
         error_rate=errors / len(side) if side else None,
@@ -176,22 +179,35 @@ def _judge_test(
     m: int,
 ) -> TestVerdict:
     counts = (old.passes, old.valid_runs, new.passes, new.valid_runs)
-    label = classify(
-        *counts, confidence=confidence, margin=margin, min_valid_runs=min_valid_runs, tests=m
+    rules = partial(
+        classify,
+        *counts,
+        confidence=confidence,
+        margin=margin,
+        min_valid_runs=min_valid_runs,
+        tests=m,
     )
+    label = rules(old_unjudged=old.unjudged, new_unjudged=new.unjudged)
+    # What the valid runs alone say. If that isn't the label, the safeguard withheld it.
+    alone = rules()
+    withheld = alone if alone != label else None
     diff = ci = adjusted = needed = None
     if old.pass_rate is not None and new.pass_rate is not None:
         diff = float(Fraction(new.passes, new.valid_runs) - Fraction(old.passes, old.valid_runs))
         ci = newcombe(*counts, confidence)
         adjusted = newcombe(*counts, corrected_confidence(confidence, m))
-    if label == "RUN_MORE":
+    # More runs don't settle a withheld label; scoring again does.
+    if label == "RUN_MORE" and withheld is None:
         needed = runs_needed(*counts, confidence=confidence, margin=margin, tests=m)
 
     if label == "INSUFFICIENT_DATA":
         reason = _too_little_data(old, new, min_valid_runs)
+    elif withheld is not None:
+        reason = _withheld(withheld, old, new)
     else:
         assert diff is not None and ci is not None and adjusted is not None
-        reason = _reason(label, counts, diff, ci, adjusted, needed, confidence, margin, m)
+        start = _passed(old, new)
+        reason = _reason(start, label, counts, diff, ci, adjusted, needed, confidence, margin, m)
 
     return TestVerdict(
         test_id=test_id,
@@ -228,6 +244,18 @@ def _too_little_data(old: VersionStats, new: VersionStats, min_valid_runs: int) 
     return f"not enough data: {' and '.join(lacking)}; at least {min_valid_runs} are needed"
 
 
+def _passed(old: VersionStats, new: VersionStats) -> str:
+    return f"new passes {new.passes}/{new.valid_runs} vs {old.passes}/{old.valid_runs}"
+
+
+def _withheld(label: Label, old: VersionStats, new: VersionStats) -> str:
+    sides = [(name, side.unjudged) for name, side in (("old", old), ("new", new))]
+    runs = " and ".join(_count(number, f"{name} run") for name, number in sides if number)
+    one = old.unjudged + new.unjudged == 1
+    verb, cause = ("wasn't", "judge error") if one else ("weren't", "judge errors")
+    return f"{_passed(old, new)}; would be {label}, but {runs} {verb} judged ({cause}); score again"
+
+
 def _points(rate: float, *, unlike: float = 0.0) -> str:
     """A rate in points, with enough decimals not to look like 0 or `unlike` if it isn't."""
     value = rate * 100
@@ -256,6 +284,7 @@ def _interval(ci: tuple[float, float], confidence: float, margin: float) -> str:
 
 
 def _reason(
+    start: str,
     label: Label,
     counts: tuple[int, int, int, int],
     diff: float,
@@ -266,8 +295,7 @@ def _reason(
     margin: float,
     m: int,
 ) -> str:
-    old_passes, old_n, new_passes, new_n = counts
-    start = f"new passes {new_passes}/{new_n} vs {old_passes}/{old_n}"
+    _, old_n, _, new_n = counts
     size = _points(abs(diff))
     change = f"{'drop' if diff < 0 else 'rise'} of {size} {'point' if size == '1' else 'points'}"
     if diff == 0:
