@@ -4,8 +4,8 @@
 version, and get one verdict per test: **real regression**, **noise**, or **run more**,
 plus how its behavior and cost changed.
 
-> Status: pre-alpha. The common format, test suites, the SDK decorators and the runner
-> are in; the evaluators and verdict engine are next.
+> Status: pre-alpha. The common format, test suites, the SDK decorators, the runner and
+> the evaluators are in; the verdict engine is next.
 
 ## Why
 
@@ -20,6 +20,19 @@ test_refund_happy       PASS         20/20 → 20/20
 → exit 1 (1 regression)
 ```
 *(target output for v0.1)*
+
+## Scoring
+
+`await score_results(results, suite, judge=...)` marks every run as pass, fail or error,
+with the reason, using the test's `expect` rules and an optional LLM judge. Without a
+`judge`, only the rules are checked.
+
+For the built-in `AnthropicJudge`, run `pip install "agenttrial[anthropic]"` and set
+`ANTHROPIC_API_KEY`. You can also pass your own judge: any object with an async
+`grade(rubric, conversation)` method that returns a `JudgeResult`.
+
+Judge answers are cached in `.agenttrial/cache`. A custom judge is only cached if it has an
+`identity` string that changes with its model or prompt.
 
 ## Limitations
 

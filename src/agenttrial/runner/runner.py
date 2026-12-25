@@ -60,11 +60,13 @@ def _plan(tests: list[TestCase], agents: tuple[AgentRun[..., Any], ...]) -> Iter
 
 
 class _Threads:
-    """The threads of the sync agents: `size` of them, plus any that are stuck.
+    """The threads of the sync agents, from a pool of `size`.
 
     A thread can't be stopped. When a run is over and its thread isn't, the whole
     pool is retired, so that no later run waits for that thread. The other runs
-    of the pool carry on, and its threads end as they finish.
+    of the pool carry on, and its threads end as they finish. Until then they can
+    be extra to the `size` of the next pool: in all there are at most 2 * `size`
+    threads, plus the stuck ones.
     """
 
     def __init__(self, size: int) -> None:

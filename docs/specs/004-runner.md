@@ -43,16 +43,21 @@ results.total_cost_usd
 3. **Interleave** old and new runs (old #0, new #0, old #1, new #1, ...) so slow APIs,
    rate limits or time of day hit both versions equally. This matters for the statistics.
 4. At most `concurrency` runs at once (default 5, must be >= 1), using `asyncio`.
-   - Sync agents run on a pool owned by `run_suite`, with at most `concurrency` threads,
-     shut down when the suite ends.
+   - Sync agents run on threads owned by `run_suite`, shut down when the suite ends.
+     Without stuck threads (rule 5) a suite never has more than `concurrency` of them.
 5. Each run has a timeout (`run_timeout_s`, default 120). A timed-out run is kept as an
    errored Conversation with `error` starting `TimeoutError`, never dropped.
    - It keeps the tool calls, tokens and cost recorded so far, so the budget counts them.
    - Only the agent's own time counts, not waiting for a thread. A sync agent can't be
      interrupted, so its thread goes on; that must never delay or time out other runs.
      Python can't exit before such a thread ends (see README, Limitations).
-   - A thread stuck after a timeout is replaced, so stuck threads are extra to the
-     `concurrency` limit on threads.
+   - A thread stuck after a timeout retires its whole pool, and later runs get a fresh
+     pool of `concurrency` threads. Besides the stuck threads, healthy runs still finishing
+     in the retired pool, and its idle threads that are just ending, can then briefly be
+     extra. There are never more than 2 * `concurrency` threads plus the stuck ones,
+     however many runs there are.
+   - At most `concurrency` runs are active at once in any case (a timed-out run no longer
+     counts).
    - An async agent is cancelled and gets 5 seconds to clean up, then the runner moves on.
      Whatever it does after the timeout, the run stays a timeout.
 6. A run that crashes is kept as an errored Conversation (the SDK already does this).
@@ -84,8 +89,8 @@ results.total_cost_usd
       or that only differs in case from its neighbour, gets a safe and unique one.
       Nothing is ever written outside the run directory.
     - A missing or damaged file makes `load_results` raise `ValueError` naming the file.
-      A `results.json` that repeats a run number within a test's `old` or `new` list
-      counts as damaged.
+      A `results.json` counts as damaged if the run numbers within a test's `old` or `new`
+      list are not strictly increasing (repeated or out of order). Gaps are fine.
     - `load_results` is imported from `agenttrial.runner`.
 12. No new runtime dependency. Never log conversation contents above DEBUG level.
 

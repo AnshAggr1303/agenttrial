@@ -16,6 +16,7 @@ import string
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import TypeVar
 
@@ -49,10 +50,11 @@ class _TestSummary(_Model):
 
     @field_validator("old", "new")
     @classmethod
-    def _no_repeats(cls, indexes: list[int]) -> list[int]:
-        # A repeat would load one run twice and skew the statistics.
-        if len(set(indexes)) != len(indexes):
-            raise ValueError("a run number is repeated")
+    def _ascending(cls, indexes: list[int]) -> list[int]:
+        # A repeat would load one run twice and skew the statistics, and results
+        # are ordered by run number. Gaps are fine: a cancelled suite leaves them.
+        if any(a >= b for a, b in pairwise(indexes)):
+            raise ValueError("a run number is repeated or out of order")
         return indexes
 
 
