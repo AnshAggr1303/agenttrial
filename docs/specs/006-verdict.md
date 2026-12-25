@@ -77,7 +77,8 @@ verdict.has_regression  # True
 
 14. Add `tests/stats/test_calibration.py`, seeded, pure math (no files, no agents):
     - p_old = p_new = 0.8, n = 20, 2,000 simulated tests: REGRESSION rate <= 3%.
-    - p_old = 0.95, p_new = 0.55, n = 20: REGRESSION rate >= 90%.
+    - p_old = 0.95, p_new = 0.55, n = 20: REGRESSION rate >= 87% (exactly 89.0%, see
+      ADR-0002; 90% would need 21 runs).
     - 20/20 vs 20/20 gives NO_CHANGE; 0/20 vs 0/20 gives NO_CHANGE.
     - 50 identical tests (p = 0.8, n = 20) with Bonferroni: chance of any false REGRESSION
       across the suite <= 5%.
@@ -127,6 +128,8 @@ These fill gaps in the rules above. Where a number above can't be right, it says
 - **Exact comparisons:** differences of rates are compared so that float noise can't change a
   result: error rates of 0.1 and 0.3 differ by 0.2 and give a warning.
 - **`reason`:** one line. Rounding never makes a bound that excludes 0 look like 0.
+- **Improvements** that are significant only before the correction are explained in the
+  `reason` in the same way as drops.
 - **Example numbers:** 19/20 -> 11/20 has the 95% interval -0.612 to -0.133, so the "-0.16"
   and "-16" above should read -0.13 and -13.
 

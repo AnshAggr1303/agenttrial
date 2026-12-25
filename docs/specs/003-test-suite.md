@@ -8,7 +8,7 @@ AgentTrial loads it into typed, validated objects the runner and evaluators use.
 ```yaml
 suite: payease
 defaults:
-  runs: 10              # runs per version per test
+  runs: 20              # runs per version per test
 tests:
   - id: refund_failed_payment
     input: "My Rs 1500 payment failed but the money got deducted"
@@ -44,7 +44,8 @@ tests:
 1. A test has exactly one of `input` (string) or `messages` (list of `{role, text}`).
 2. Test `id`s are unique, non-empty, and use only letters, digits, `_` and `-`.
 3. `runs` is an integer from 1 to 1000; a test's `runs` overrides `defaults.runs`;
-   with neither, runs = 10.
+   with neither, runs = 20. (With 10, even 10/10 against 10/10 can't give NO_CHANGE:
+   see ADR-0002.)
 4. `expect` is optional; every field inside it is optional. `max_tool_calls >= 0`.
 5. A tool can't be in both `tools_in_order` and `tools_not_called`.
 6. `TestCase.effective_runs` returns the resolved number of runs.
