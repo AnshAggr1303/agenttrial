@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypeVar
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from agenttrial.format import Conversation
 from agenttrial.runner.models import RunResults, StoppedReason, TestRuns
@@ -46,6 +46,14 @@ class _Model(BaseModel):
 class _TestSummary(_Model):
     old: list[int]  # run indexes, in the order of the results
     new: list[int]
+
+    @field_validator("old", "new")
+    @classmethod
+    def _no_repeats(cls, indexes: list[int]) -> list[int]:
+        # A repeat would load one run twice and skew the statistics.
+        if len(set(indexes)) != len(indexes):
+            raise ValueError("a run number is repeated")
+        return indexes
 
 
 class _Summary(_Model):

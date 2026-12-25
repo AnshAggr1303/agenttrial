@@ -175,3 +175,13 @@ def test_tampered_results_stay_inside(version: str, tmp_path: Path):
     # The file it looked for is below the run directory.
     assert f"{store.path}/" in str(caught.value).replace("\\\\", "/")
     assert ".." not in str(caught.value).split(str(store.path))[1]
+
+
+def test_a_repeated_run_is_never_written(tmp_path: Path):
+    store = make_store(tmp_path)
+    results = save(store, "v1", "v2", "refund")
+    written = (store.path / "results.json").read_bytes()
+    results.tests["refund"].new *= 2
+    with pytest.raises(ValueError, match="repeated"):
+        store.save_results(results)
+    assert (store.path / "results.json").read_bytes() == written
