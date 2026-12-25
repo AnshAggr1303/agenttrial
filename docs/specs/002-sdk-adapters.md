@@ -65,7 +65,8 @@ conv = await payease_bot.run([{"role": "user", "text": "My payment failed"}])
    run, `.run` raises `CancelledError` as usual. The two are told apart by who asked for
    the cancellation, whatever the agent does inside (e.g. handle a failed `TaskGroup`).
    If the agent could not be started at all, because the event loop's thread pool is shut
-   down or can't start a thread, `.run` raises `AgentRunError`: the agent did not crash.
+   down, breaks or can't start a thread, `.run` raises `AgentRunError`: the agent did not
+   crash. This includes a run that was still waiting for a thread at that moment.
 6. `agenttrial.record_usage(input_tokens=..., output_tokens=..., cost_usd=...)` adds to
    the current run; calling it several times sums. Outside a run it is a no-op.
 7. Recording must never break the agent: a bug in recording is logged with `logging`,

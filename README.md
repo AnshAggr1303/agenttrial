@@ -29,8 +29,8 @@ What the `@agenttrial.agent` and `@agenttrial.tool` decorators don't handle yet:
 - **Generator tools:** the call is recorded, but its result is only the generator's `repr`,
   not the values it yields.
 - **`functools.partial` tools** have no name of their own. Use `tool(name="...")(...)`.
-- **Tools called from a `threading.Thread` you start yourself** aren't recorded before
-  Python 3.14. Use `asyncio.to_thread`.
+- **Tools called from a `threading.Thread` you start yourself** usually aren't recorded,
+  because the thread doesn't inherit the run's context. Use `asyncio.to_thread`.
 - **Context variables an agent sets** aren't visible to the caller after `.run`.
 - **Sync agents can't be interrupted.** After a cancelled run, their thread goes on until
   the function returns.
