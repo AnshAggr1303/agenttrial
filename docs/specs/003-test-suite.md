@@ -55,6 +55,7 @@ tests:
 9. A key repeated in the same YAML mapping, at any level, is a `SuiteError` that names
    the key, its line and the test id (when known). Overriding a key that came from a
    merge (`<<`) is not a repeat.
+   An alias that makes a value contain itself is a `SuiteError` too.
 10. Duplicate test ids are reported even when the file has other validation errors.
 11. Tool names in `expect` (`tools_in_order`, `tools_not_called`, keys of `args`) are
     non-empty.
