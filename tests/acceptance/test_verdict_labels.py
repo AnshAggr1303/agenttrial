@@ -349,13 +349,23 @@ UNCONFIRMED = r"\bnot( yet)? confirmed\b|n't( yet)? confirmed\b|\bunconfirmed\b"
 
 
 @pytest.mark.parametrize(
-    ("counts", "m", "label"),
-    [(EXAMPLE, 50, M), ((20, 20, 15, 20), 3, M), ((60, 60, 55, 60), 3, N)],
+    ("counts", "m", "uncorrected", "label"),
+    [
+        (EXAMPLE, 50, R, M),
+        ((20, 20, 15, 20), 3, R, M),
+        ((60, 60, 55, 60), 3, R, N),
+        # Improvements. Their lower bound is above 0, so rule 4 always makes them NO_CHANGE.
+        ((11, 20, 19, 20), 50, B, N),  # 0.1327 alone, -0.0564 corrected
+        ((15, 20, 20, 20), 3, B, N),  # 0.0378 alone, -0.0220 corrected
+        ((55, 60, 60, 60), 3, B, N),  # 0.0068 alone, -0.0187 corrected
+    ],
     ids=str,
 )
-def test_a_drop_that_the_correction_takes_away_is_mentioned(counts: Counts, m: int, label: str):
+def test_a_difference_that_the_correction_takes_away_is_mentioned(
+    counts: Counts, m: int, uncorrected: str, label: str
+):
     alone = decide_one(counts)
-    assert alone.label == R
+    assert alone.label == uncorrected
     assert not re.search(UNCONFIRMED, alone.reason, re.IGNORECASE)
     t = decide_one(counts, m=m)
     assert t.label == label
@@ -366,8 +376,10 @@ def test_a_drop_that_the_correction_takes_away_is_mentioned(counts: Counts, m: i
     check_reason(t, counts, level=0.95, bounds=(t.ci_low, t.ci_high))
 
 
-@pytest.mark.parametrize("counts", [(15, 20, 13, 20), (20, 20, 20, 20)], ids=str)
-def test_other_reasons_do_not_mention_an_unconfirmed_drop(counts: Counts):
+@pytest.mark.parametrize(
+    "counts", [(15, 20, 13, 20), (13, 20, 15, 20), (20, 20, 20, 20), (0, 20, 20, 20)], ids=str
+)
+def test_other_reasons_do_not_mention_an_unconfirmed_difference(counts: Counts):
     assert not re.search(UNCONFIRMED, decide_one(counts, m=50).reason, re.IGNORECASE)
 
 

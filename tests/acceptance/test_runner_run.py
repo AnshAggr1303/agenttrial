@@ -199,12 +199,12 @@ async def test_e2e_spec_example(tmp_path: Path):
     assert isinstance(results, RunResults)
     assert (results.old_version, results.new_version) == ("v1", "v2")
     assert results.stopped_reason is None
-    assert results.total_cost_usd == pytest.approx(40 * 0.003 + 40 * 0.001)
+    assert results.total_cost_usd == pytest.approx(60 * 0.003 + 60 * 0.001)
     counts = {key: (len(runs.old), len(runs.new)) for key, runs in results.tests.items()}
     assert counts == {
         "refund_failed_payment": (20, 20),
-        "balance_query": (10, 10),
-        "unrecognised_debit": (10, 10),
+        "balance_query": (20, 20),
+        "unrecognised_debit": (20, 20),
     }
     refunds = results.tests["refund_failed_payment"]
     assert refunds.test_id == "refund_failed_payment"
@@ -267,11 +267,11 @@ async def test_rule1_runs_per_test_override_the_suite_default(tmp_path: Path):
     assert len(set(ids)) == 10
 
 
-async def test_rule1_ten_runs_when_nothing_is_set(tmp_path: Path):
+async def test_rule1_twenty_runs_when_nothing_is_set(tmp_path: Path):
     suite = make_suite(case(runs=None))
     results = await limited(run_suite(suite, old=quick("v1"), new=quick("v2"), runs_dir=tmp_path))
-    assert_all_ok(results, 20)
-    assert (len(results.tests["t"].old), len(results.tests["t"].new)) == (10, 10)
+    assert_all_ok(results, 40)
+    assert (len(results.tests["t"].old), len(results.tests["t"].new)) == (20, 20)
 
 
 @both_kinds

@@ -69,12 +69,13 @@ def test_rule14_no_change_is_rarely_called_a_regression():
 
 
 def test_rule14_a_big_drop_is_found():
-    # Rule 14 asks for a rate of at least 90%. That can't hold: the exact rate is 0.8900, so
-    # a simulation would reach 90% only with a lucky seed. The user is deciding on that bar,
-    # so it is left out here on purpose. Don't look for a seed that reaches it.
+    # The bar is 87%, just below the exact rate of 0.8900 that ADR-0002 documents. A bar of
+    # 90% would need 21 runs per version.
     exact = exact_rate(0.95, 0.55, 20)
     assert exact == pytest.approx(0.8900, abs=0.00005)
+    assert exact >= 0.87
     simulated = simulated_suites(0.95, 0.55, 20)
+    assert simulated >= 0.87
     assert simulated == pytest.approx(exact, abs=four_standard_errors(exact))
 
 

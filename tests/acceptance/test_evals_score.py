@@ -577,7 +577,7 @@ async def test_rule13_no_conversation_text_in_the_logs(caplog: pytest.LogCapture
     results = make_results(*(conv(i, reply=secret) for i in range(3)), crash(3, error=secret))
     test = {"expect": {"reply_contains": ["bye"], "max_tool_calls": 0}, "judge": "polite"}
     report = await score(results, make_suite(test), judge=FakeJudge(answer))
-    assert [s.status for s in report.tests["t"].old] == ["error", "error", "fail", "error"]
+    assert [s.status for s in report.tests["t"].old] == ["fail", "fail", "fail", "error"]
     for record in caplog.records:
         if record.levelno > logging.DEBUG:
             assert secret not in caplog.handler.format(record)  # with its traceback
