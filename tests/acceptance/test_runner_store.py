@@ -465,6 +465,40 @@ async def test_repeated_run_number_in_results_json(side: str, numbers: list[int]
     refuse(run_dir, "results.json")
 
 
+async def three_runs(runs_dir: Path) -> RunResults:
+    """Like `simple_run`, with runs 0, 1 and 2."""
+    suite = make_suite("refund", runs=3)
+    return await limited(
+        run_suite(suite, old=quick("old-bot"), new=quick("new-bot"), runs_dir=runs_dir)
+    )
+
+
+@pytest.mark.parametrize("numbers", [[1, 0], [2, 1, 0], [0, 2, 1], [1, 2, 0], [2, 0]], ids=repr)
+@pytest.mark.parametrize("side", ["old", "new"])
+async def test_run_numbers_out_of_order_in_results_json(
+    side: str, numbers: list[int], tmp_path: Path
+):
+    # Every file is there and intact, and no number is repeated: only the order is wrong.
+    run_dir = tmp_path / (await three_runs(tmp_path)).run_id
+    edit_run_numbers(run_dir, "refund", **{side: numbers})
+    refuse(run_dir, "results.json")
+
+
+@pytest.mark.parametrize("numbers", [[0, 2], [1, 2], [2], [], [0, 1, 2]], ids=repr)
+@pytest.mark.parametrize("side", ["old", "new"])
+async def test_gaps_in_ascending_run_numbers_still_load(
+    side: str, numbers: list[int], tmp_path: Path
+):
+    # A cancelled suite leaves such gaps.
+    results = await three_runs(tmp_path)
+    run_dir = tmp_path / results.run_id
+    edit_run_numbers(run_dir, "refund", **{side: numbers})
+    loaded = load_results(run_dir)
+    assert [conv.run_index for conv in getattr(loaded.tests["refund"], side)] == numbers
+    other = "new" if side == "old" else "old"
+    assert getattr(loaded.tests["refund"], other) == getattr(results.tests["refund"], other)
+
+
 async def test_same_run_numbers_in_old_and_new_and_in_other_tests_are_fine(tmp_path: Path):
     results = await limited(
         run_suite(
