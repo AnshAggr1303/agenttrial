@@ -155,3 +155,33 @@ async def test_a_suite_leaves_no_tasks_or_threads(tmp_path: Path):
     for thread in set(own_threads()) - before:
         thread.join(5)
     assert set(own_threads()) - before == set()
+
+
+async def test_each_stuck_thread_retires_only_its_own_pool(tmp_path: Path):
+    # Two runs of one pool get stuck together: the second must not retire the
+    # pool that replaced it.
+    release = threading.Event()
+    used: list[threading.Thread] = []
+
+    def body(messages: Messages) -> str:
+        used.append(threading.current_thread())
+        if len(used) <= 2:
+            release.wait(10)
+        return "ok"
+
+    try:
+        results = await run_suite(
+            suite(runs=20),
+            old=agent(version="v1")(body),
+            new=agent(version="v2")(body),
+            concurrency=2,
+            run_timeout_s=0.3,
+            runs_dir=tmp_path,
+        )
+        stuck = set(used[:2])
+        assert all(thread.is_alive() for thread in stuck)
+        assert len(set(used[2:]) - stuck) <= 2
+    finally:
+        release.set()
+    found = [*results.tests["t"].old, *results.tests["t"].new]
+    assert sum(conversation.outcome.error is None for conversation in found) == 38

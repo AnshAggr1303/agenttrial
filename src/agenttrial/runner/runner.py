@@ -10,10 +10,10 @@ import logging
 import math
 import sys
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 from agenttrial.adapters.recorder import clean_text
 from agenttrial.adapters.sdk import AgentRun, run_agent
@@ -23,6 +23,9 @@ from agenttrial.runner.store import RunStore
 from agenttrial.suite import TestCase, TestSuite
 
 _log = logging.getLogger("agenttrial")
+
+P = ParamSpec("P")
+T = TypeVar("T")
 
 # How long a cancelled agent may clean up.
 _CLEANUP_S = 5
@@ -56,6 +59,58 @@ def _plan(tests: list[TestCase], agents: tuple[AgentRun[..., Any], ...]) -> Iter
                 yield agent, messages, test.id, run_index
 
 
+class _Threads:
+    """The threads of the sync agents: `size` of them, plus any that are stuck.
+
+    A thread can't be stopped. When a run is over and its thread isn't, the whole
+    pool is retired, so that no later run waits for that thread. The other runs
+    of the pool carry on, and its threads end as they finish.
+    """
+
+    def __init__(self, size: int) -> None:
+        self._size = size
+        self._pool: ThreadPoolExecutor | None = None
+        self._closed = False
+
+    def pool(self) -> ThreadPoolExecutor:
+        if self._closed:
+            raise RuntimeError("the suite is over")
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(self._size, thread_name_prefix="agenttrial-run")
+        return self._pool
+
+    def retire(self, pool: ThreadPoolExecutor) -> None:
+        if pool is self._pool:  # or it was retired before
+            pool.shutdown(wait=False)
+            self._pool = None
+
+    def close(self) -> None:
+        self._closed = True
+        if self._pool is not None:
+            self.retire(self._pool)
+
+
+class _RunThread(Executor):
+    """The executor of one run, to see afterwards whether its thread has ended."""
+
+    def __init__(self, threads: _Threads) -> None:
+        self._threads = threads
+        self._used: tuple[ThreadPoolExecutor, Future[Any]] | None = None
+
+    def submit(self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> Future[T]:
+        pool = self._threads.pool()
+        future = pool.submit(fn, *args, **kwargs)
+        self._used = pool, future
+        return future
+
+    def finish(self) -> None:
+        """Call when the run is over, before another one takes its place."""
+        if self._used is not None:
+            pool, future = self._used
+            if not future.done():
+                self._threads.retire(pool)
+
+
 class _Suite:
     """The runs of one suite, and what has come back from them."""
 
@@ -67,21 +122,22 @@ class _Suite:
         run_timeout_s: float,
         max_cost_usd: float | None,
         on_progress: Callable[[int, int], object] | None,
-        executor: ThreadPoolExecutor,
+        threads: _Threads,
     ) -> None:
         self.store = store
         self.total = total
         self.run_timeout_s = run_timeout_s
         self.max_cost_usd = max_cost_usd
         self.on_progress = on_progress
-        self.executor = executor
+        self.threads = threads
         self.kept: list[Conversation] = []
+        # The cost so far, added up as runs end: the budget is checked very often.
+        self.spent = 0.0
         # What went wrong with the runner itself. The agent's crashes are results.
         self.failures: list[BaseException] = []
         self._callback_failed = False
 
-    @property
-    def cost_usd(self) -> float:
+    def total_cost_usd(self) -> float:
         try:
             return math.fsum(conversation.cost_usd or 0 for conversation in self.kept)
         except OverflowError:
@@ -92,25 +148,30 @@ class _Suite:
         cap = self.max_cost_usd
         if cap is None:
             return False
-        cost = self.cost_usd
+        cost = self.spent  # infinity, if too big for a float
         # 0.1 + 0.1 + 0.1 is a hair more than 0.3, but that isn't overspending.
         return cost > cap and not math.isclose(cost, cap, rel_tol=1e-9)
 
     async def run(self, run: _Run) -> None:
         """Make one run and save it. Only ever raises CancelledError."""
         agent, messages, test_id, run_index = run
+        thread = _RunThread(self.threads)
         try:
-            conversation = await run_agent(
-                agent,
-                messages,
-                test_id=test_id,
-                run_index=run_index,
-                timeout_s=self.run_timeout_s,
-                cleanup_s=_CLEANUP_S,
-                executor=self.executor,
-            )
+            try:
+                conversation = await run_agent(
+                    agent,
+                    messages,
+                    test_id=test_id,
+                    run_index=run_index,
+                    timeout_s=self.run_timeout_s,
+                    cleanup_s=_CLEANUP_S,
+                    executor=thread,
+                )
+            finally:
+                thread.finish()
             self.store.save_conversation(conversation)
             self.kept.append(conversation)
+            self.spent += conversation.cost_usd or 0
             self._report()
         except asyncio.CancelledError:
             raise
@@ -207,10 +268,11 @@ async def run_suite(
     )
     task = asyncio.current_task()
     assert task is not None  # a coroutine always runs in one
+    # Cancellations the caller already had. They are not ours to undo.
+    requests_before = task.cancelling()
 
-    # A pool of our own, with a thread for every run: a thread only starts when
-    # none is idle, and a stuck one must never make another run wait.
-    executor = ThreadPoolExecutor(max_workers=total, thread_name_prefix="agenttrial-run")
+    # Threads of our own, so that stuck ones don't fill up asyncio's pool.
+    threads = _Threads(concurrency)
     try:
         state = _Suite(
             store,
@@ -218,16 +280,16 @@ async def run_suite(
             run_timeout_s=run_timeout_s,
             max_cost_usd=max_cost_usd,
             on_progress=on_progress,
-            executor=executor,
+            threads=threads,
         )
         cancelled, unstarted = await state.run_all(_plan(tests, (old, new)), concurrency)
     finally:
-        executor.shutdown(wait=False)  # a stuck thread must not block us
+        threads.close()  # without waiting: a stuck thread must not block us
 
     if cancelled:
         # We return normally, so the caller's task must not count as cancelled.
-        while task.uncancel():
-            pass
+        while task.cancelling() > requests_before:
+            task.uncancel()
     if state.failures:
         # Ctrl+C and exits come before anything else.
         raise next((e for e in state.failures if not isinstance(e, Exception)), state.failures[0])
@@ -255,7 +317,7 @@ async def run_suite(
             )
             for test in tests
         },
-        total_cost_usd=state.cost_usd,
+        total_cost_usd=state.total_cost_usd(),
         stopped_reason=stopped_reason,
     )
     store.save_results(results)
