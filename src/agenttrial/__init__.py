@@ -1,6 +1,16 @@
 """AgentTrial: put every agent change on trial."""
 
 from agenttrial.adapters import AgentRun, AgentRunError, agent, record_usage, tool
+from agenttrial.evals import (
+    AnthropicJudge,
+    CheckResult,
+    Judge,
+    JudgeResult,
+    RunScore,
+    ScoreReport,
+    TestScores,
+    score_results,
+)
 from agenttrial.format import (
     SCHEMA_VERSION,
     Conversation,
@@ -18,13 +28,20 @@ __all__ = [
     "SCHEMA_VERSION",
     "AgentRun",
     "AgentRunError",
+    "AnthropicJudge",
+    "CheckResult",
     "Conversation",
     "Expect",
+    "Judge",
+    "JudgeResult",
     "Outcome",
     "RunResults",
+    "RunScore",
+    "ScoreReport",
     "SuiteError",
     "TestCase",
     "TestRuns",
+    "TestScores",
     "TestSuite",
     "TokenUsage",
     "ToolCall",
@@ -34,5 +51,6 @@ __all__ = [
     "load_suite",
     "record_usage",
     "run_suite",
+    "score_results",
     "tool",
 ]

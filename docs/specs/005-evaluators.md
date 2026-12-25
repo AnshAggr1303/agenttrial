@@ -99,6 +99,13 @@ These fill gaps in the rules above; they don't change them.
   `anthropic.AsyncAnthropic(...).messages.create(...)`. The conversation is passed as data
   the model must not take instructions from, without `agent_version`, so that the judge
   can't favour one. A refusal, a cut-off reply or JSON of another shape raises.
+- **Empty values:** a `judge` rubric that is empty or only whitespace counts as no judge. An
+  `identity` that isn't a non-empty `str` counts as none: nothing is cached. `args` values
+  are compared with Python's `==`, so `1`, `1.0` and `true` are equal.
+- **Judge failures:** a `CancelledError` the judge raises while nobody cancelled
+  `score_results` is an error of that run. If a call shared by identical runs fails, each
+  waiting run asks for itself, and those count as calls.
+- **Reply:** one Markdown code fence around the whole JSON is accepted.
 
 ## Out of scope
 
