@@ -24,3 +24,6 @@ htmlcov/
 .env
 .env.*
 .claude/settings.local.json
+
+# Worktrees of Claude Code agents
+.claude/worktrees/

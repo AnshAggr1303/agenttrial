@@ -1,6 +1,8 @@
 import asyncio
+import gc
 import logging
 import threading
+import warnings
 from typing import Any
 
 import pytest
@@ -228,3 +230,119 @@ async def test_cancelling_a_sync_run_raises_cancelled_error():
             await task
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("cleanup", ["returns a reply", "raises"])
+async def test_a_cancelled_run_raises_whatever_the_agent_does(
+    cleanup: str, caplog: pytest.LogCaptureFixture
+):
+    waiting = asyncio.Event()
+
+    @agent(version="v1")
+    async def bot(messages: list[dict[str, Any]]) -> str:
+        waiting.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            if cleanup == "raises":
+                raise ValueError("cleanup failed") from None
+        return "done"
+
+    task = asyncio.create_task(bot.run([]))
+    await waiting.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    gc.collect()
+    assert "never retrieved" not in caplog.text
+
+
+async def test_a_repeated_cancel_is_passed_on_to_the_agent():
+    waiting = asyncio.Event()
+    cleaning = asyncio.Event()
+    events: list[str] = []
+
+    @agent(version="v1")
+    async def bot(messages: list[dict[str, Any]]) -> str:
+        waiting.set()
+        try:
+            await asyncio.sleep(10)
+        finally:
+            cleaning.set()
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                events.append("cancelled again")
+                raise
+        return "done"
+
+    task = asyncio.create_task(bot.run([]))
+    await waiting.wait()
+    task.cancel()
+    await cleaning.wait()
+    task.cancel()
+    await asyncio.wait({task}, timeout=5)
+    assert task.cancelled()
+    assert events == ["cancelled again"]
+
+
+async def test_a_coroutine_returned_after_the_run_was_cancelled_is_closed():
+    started = threading.Event()
+    release = threading.Event()
+
+    async def reply() -> str:
+        return "done"
+
+    def slow(messages: list[dict[str, Any]]) -> Any:
+        started.set()
+        release.wait(10)
+        return reply()
+
+    bot: Any = agent(version="v1")(slow)
+    loop = asyncio.get_running_loop()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        task = asyncio.create_task(bot.run([]))
+        while not started.is_set():
+            await asyncio.sleep(0.001)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        await loop.shutdown_default_executor()
+        gc.collect()
+    assert [str(w.message) for w in caught] == []
+
+
+async def test_cancelling_itself_and_returning_without_awaiting_is_a_reply():
+    @agent(version="v1")
+    async def bot(messages: list[dict[str, Any]]) -> str:
+        task = asyncio.current_task()
+        assert task is not None
+        task.cancel()
+        return "done"
+
+    conv = await bot.run([])
+    assert conv.outcome.error is None
+    assert conv.turns[-1].text == "done"
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("sync", [False, True])
+def test_interrupts_reach_the_caller_and_are_not_recorded(error: type[BaseException], sync: bool):
+    async def async_bot(messages: list[dict[str, Any]]) -> str:
+        raise error
+
+    def sync_bot(messages: list[dict[str, Any]]) -> str:
+        raise error
+
+    bot: Any = agent(version="v1")(sync_bot if sync else async_bot)
+
+    async def caller() -> str:
+        try:
+            await bot.run([])
+        except error:
+            return "reached the caller"
+        return "recorded"
+
+    assert asyncio.run(caller()) == "reached the caller"

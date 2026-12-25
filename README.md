@@ -20,6 +20,21 @@ test_refund_happy       PASS         20/20 → 20/20
 ```
 *(target output for v0.1)*
 
+## Limitations
+
+What the `@agenttrial.agent` and `@agenttrial.tool` decorators don't handle yet:
+
+- **Methods as agents:** `@agent` works on functions only. Wrap a method in a function.
+- **Static and class methods as tools:** put `@tool` below `@staticmethod` or `@classmethod`.
+- **Generator tools:** the call is recorded, but its result is only the generator's `repr`,
+  not the values it yields.
+- **`functools.partial` tools** have no name of their own. Use `tool(name="...")(...)`.
+- **Tools called from a `threading.Thread` you start yourself** usually aren't recorded,
+  because the thread doesn't inherit the run's context. Use `asyncio.to_thread`.
+- **Context variables an agent sets** aren't visible to the caller after `.run`.
+- **Sync agents can't be interrupted.** After a cancelled run, their thread goes on until
+  the function returns.
+
 ## Roadmap
 
 | Version | Goal |

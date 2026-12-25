@@ -37,8 +37,8 @@ conv = await payease_bot.run([{"role": "user", "text": "My payment failed"}])
 - `src/agenttrial/adapters/recorder.py`: a recorder held in a `contextvars.ContextVar`,
   so parallel runs never mix up their tool calls.
 - `src/agenttrial/adapters/sdk.py`: `tool`, `agent`, `record_usage`.
-- Export `tool`, `agent`, `record_usage` and `AgentRun` (the type `agent` returns)
-  from `agenttrial/__init__.py`.
+- Export `tool`, `agent`, `record_usage`, `AgentRun` (the type `agent` returns) and
+  `AgentRunError` (a `RuntimeError`, see rule 5) from `agenttrial/__init__.py`.
 
 ## Rules
 
@@ -62,7 +62,11 @@ conv = await payease_bot.run([{"role": "user", "text": "My payment failed"}])
    `outcome.ended_by = "error"` and `error = "<Type>: <message>"`, keeping any tool calls
    recorded before the crash.
    This includes a `CancelledError` the agent raises itself; if the caller cancels the
-   run, `.run` raises `CancelledError` as usual.
+   run, `.run` raises `CancelledError` as usual. The two are told apart by who asked for
+   the cancellation, whatever the agent does inside (e.g. handle a failed `TaskGroup`).
+   If the agent could not be started at all, because the event loop's thread pool is shut
+   down, breaks or can't start a thread, `.run` raises `AgentRunError`: the agent did not
+   crash. This includes a run that was still waiting for a thread at that moment.
 6. `agenttrial.record_usage(input_tokens=..., output_tokens=..., cost_usd=...)` adds to
    the current run; calling it several times sums. Outside a run it is a no-op.
 7. Recording must never break the agent: a bug in recording is logged with `logging`,
