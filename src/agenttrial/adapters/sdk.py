@@ -30,6 +30,10 @@ R = TypeVar("R")
 # The reply, what the agent raised, and the seconds the agent took.
 _Attempt = tuple[object, BaseException | None, float]
 
+_NOT_STARTED = (
+    "the agent was not started: the thread pool is shut down, broken or can't start a thread"
+)
+
 
 class AgentRunError(RuntimeError):
     """`.run` could not start the agent, so there is no run to report."""
@@ -179,16 +183,20 @@ def _input_turns(messages: list[dict[str, Any]]) -> list[Turn]:
 async def _call_in_thread(func: Callable[[list[dict[str, Any]]], Any], messages: Any) -> _Attempt:
     """Call a sync function on a worker thread, which keeps the event loop free."""
     handed_over = threading.Event()
-    accepted = abandoned = False
+    accepted = begun = abandoned = False
     lock = threading.Lock()
     unawaited: list[Coroutine[Any, Any, Any]] = []
 
     def call() -> _Attempt:
         # A pool queues work before it starts a thread, and may fail in between.
         # Another worker could then run an agent we reported as not started.
+        nonlocal begun
         handed_over.wait()
-        if not accepted:
-            return None, None, 0.0
+        with lock:
+            # Once the run is given up, the agent must not start any more.
+            if not accepted or abandoned:
+                return None, None, 0.0
+            begun = True
         # Timed here, so that waiting for a free thread doesn't count. Caught
         # here, because a future can't carry StopIteration.
         started = time.perf_counter()
@@ -211,20 +219,25 @@ async def _call_in_thread(func: Callable[[list[dict[str, Any]]], Any], messages:
         future = asyncio.get_running_loop().run_in_executor(None, context.run, call)
         accepted = True
     except RuntimeError as exc:
-        raise AgentRunError(
-            "the agent was not started: the thread pool is shut down or can't start a thread"
-        ) from exc
+        raise AgentRunError(_NOT_STARTED) from exc
     finally:
         handed_over.set()
 
     try:
         return await future
-    except asyncio.CancelledError:
+    except RuntimeError as exc:
+        # From the pool, which broke: `call` catches what the agent raises.
+        raise AgentRunError(_NOT_STARTED) from exc
+    except asyncio.CancelledError as exc:
         # Nobody will await a coroutine the thread returns: close it, or Python warns.
         with lock:
             abandoned = True
             for coroutine in unawaited:
                 coroutine.close()
+        # The pool dropped the queued run. If it was the caller who cancelled,
+        # `_attempt` raises that instead.
+        if not begun:
+            raise AgentRunError(_NOT_STARTED) from exc
         raise
 
 
