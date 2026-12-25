@@ -362,12 +362,13 @@ bad_answers = pytest.mark.parametrize("answer", BAD_ANSWERS.values(), ids=BAD_AN
 
 @bad_answers
 @pytest.mark.parametrize("limit", [0, 1], ids=["check fails", "check passes"])
-async def test_rule10_the_error_wins_and_the_checks_are_kept(
+async def test_rule10_a_judge_error_does_not_hide_a_failed_check(
     answer: Callable[[Conversation], Any], limit: int
 ):
+    # Spec 006, rule 13: a failed check already decides, whatever the judge would have said.
     test = {"expect": {"max_tool_calls": limit}, "judge": "polite"}
     result = await score_run(conv(tools=("look",)), test, judge=FakeJudge(answer))
-    assert result.status == "error"
+    assert result.status == ("fail" if limit == 0 else "error")
     assert result.error is not None
     assert result.error.startswith("judge: ")
     assert result.judge is None

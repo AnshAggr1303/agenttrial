@@ -325,6 +325,70 @@ async def test_rule04_every_tool_must_match_and_gives_one_result():
     assert "amount" not in one.detail
 
 
+async def args_detail(expected: Any, actual: Any) -> str:
+    """The detail for one key `value` that differs."""
+    result = await check(
+        "args", {"pay": {"value": expected}}, user(), turn(("pay", {"value": actual}))
+    )
+    assert result.passed is False
+    assert re.search(r"\bvalue\b", result.detail)
+    result.model_dump_json()  # a report must be able to hold it
+    return result.detail
+
+
+def nested(value: Any, depth: int = 30) -> Any:
+    for level in range(depth):
+        value = [value] if level % 2 else {"in": value}
+    return value
+
+
+LONG = 1_000_000
+ALIKE: dict[str, tuple[Any, Any]] = {
+    "uuid": ("123e4567-e89b-12d3-a456-426614174000", "123e4567-e89b-42d3-b456-426614174000"),
+    "end of a list": ([1, 2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6, 8]),
+    "length of a list": ([0] * 7, [0] * 8),
+    "end of a dict": ({c: 1 for c in "abcdefg"}, {**{c: 1 for c in "abcdefg"}, "g": 2}),
+    "key of a dict": ({c: 1 for c in "abcdefg"}, {c: 1 for c in "abcdefh"}),
+    "type in a list": ([1, 2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6, "7"]),
+    "string in a list": (["x" * 50 + "a" + "x" * 50], ["x" * 50 + "b" + "x" * 50]),
+    "deep inside": (nested(1), nested(2)),
+    "long string deep inside": (nested("x" * 500 + "a"), nested("x" * 500 + "b")),
+    "number and text": (1500, "1500"),
+    "long numbers": (10**60 + 10**30, 10**60 + 2 * 10**30),
+    "numbers too long to print": (10**5000, 10**5000 + 1),
+    "huge, start": ("a" + "x" * LONG, "b" + "x" * LONG),
+    "huge, middle": ("x" * LONG + "a" + "x" * LONG, "x" * LONG + "b" + "x" * LONG),
+    "huge, off the middle": ("x" * 1000 + "a" + "x" * LONG, "x" * 1000 + "b" + "x" * LONG),
+    "huge, end": ("x" * LONG + "a", "x" * LONG + "b"),
+    "huge, length": ("x" * LONG, "x" * (LONG + 1)),
+    "huge, two places": ("a" + "x" * LONG + "a", "a" + "x" * LONG + "b"),
+    "huge, line breaks": ("\n" * LONG + "a", "\n" * LONG + "b"),
+    "huge, lone surrogates": ("\ud800" * LONG + "a", "\ud800" * LONG + "b"),
+    "huge list": ([0] * 100_000 + [1], [0] * 100_000 + [2]),
+    "huge string in a list": ([1, "x" * LONG + "a"], [1, "x" * LONG + "b"]),
+    "huge against small": ("x" * LONG, "x"),
+}
+
+
+@pytest.mark.parametrize(("expected", "actual"), ALIKE.values(), ids=ALIKE)
+async def test_rule04_different_values_look_different(expected: Any, actual: Any):
+    detail = await args_detail(expected, actual)
+    # Swapping the two values must change the detail. If both were shown as the same text,
+    # or if it only said where they differ, it would stay the same.
+    assert detail != await args_detail(actual, expected)
+    assert " at 0x" not in detail  # a memory address tells nothing about a value
+    assert len(detail) < 1000
+
+
+async def test_rule04_the_detail_stays_short_for_each_key():
+    wanted = {f"key{i}": f"{i}" + "x" * LONG + "a" for i in range(5)}
+    args = {f"key{i}": f"{i}" + "x" * LONG + "b" for i in range(5)}
+    result = await check("args", {"pay": wanted}, user(), turn(("pay", args)))
+    assert result.passed is False
+    assert all(re.search(rf"\b{key}\b", result.detail) for key in wanted)
+    assert len(result.detail) < 5 * 1000
+
+
 # Rule 5: reply_contains
 
 
