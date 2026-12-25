@@ -4,7 +4,8 @@
 version, and get one verdict per test: **real regression**, **noise**, or **run more**,
 plus how its behavior and cost changed.
 
-> Status: pre-alpha. The common format is in; the runner and verdict engine are next.
+> Status: pre-alpha. The common format, test suites, the SDK decorators and the runner
+> are in; the evaluators and verdict engine are next.
 
 ## Why
 
@@ -32,8 +33,18 @@ What the `@agenttrial.agent` and `@agenttrial.tool` decorators don't handle yet:
 - **Tools called from a `threading.Thread` you start yourself** usually aren't recorded,
   because the thread doesn't inherit the run's context. Use `asyncio.to_thread`.
 - **Context variables an agent sets** aren't visible to the caller after `.run`.
-- **Sync agents can't be interrupted.** After a cancelled run, their thread goes on until
-  the function returns.
+- **Sync agents can't be interrupted.** After a cancelled or timed-out run, their thread
+  goes on until the function returns, and Python can't exit before that. The same goes
+  for an async agent that ignores being cancelled.
+
+What `run_suite` doesn't handle yet:
+
+- **Async agents stuck in `asyncio.to_thread`** can make healthy runs time out. Such
+  threads can't be interrupted, so they keep occupying asyncio's shared default pool.
+  Other async agents that use `asyncio.to_thread` then wait for a free thread, and that
+  wait counts as their own time.
+- **`asyncio.timeout` around `run_suite`** doesn't raise `TimeoutError`. You get partial
+  results with `stopped_reason` `"cancelled"`.
 
 ## Roadmap
 
