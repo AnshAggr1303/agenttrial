@@ -93,6 +93,43 @@ verdict.has_regression  # True
 - `docs/adr/0002-verdict-statistics.md`: why Newcombe, why a margin, why Bonferroni,
   why errors are excluded, and the limits (runs are assumed independent).
 
+## Details settled before building
+
+These fill gaps in the rules above. Where a number above can't be right, it says so.
+
+- **Interface:** `decide(results, scores, *, confidence=0.95, margin=0.20, min_valid_runs=5,
+  k=5, correction="bonferroni") -> SuiteVerdict`. `confidence` is between 0 and 1 (both
+  excluded), `margin` above 0 and at most 1, `min_valid_runs` and `k` are ints of at least
+  1, `correction` is `"bonferroni"` or `"none"`; anything else raises `ValueError`.
+- **Input:** `scores` must be the scores of exactly these `results`: the same tests, versions
+  and run numbers, or `ValueError` names the test. `status` alone decides what is valid.
+- **Models:** `VersionStats` has `passes`, `valid_runs`, `errors`, `pass_rate`, `pass_at_k`,
+  `error_rate`, `mean_cost_usd`, `mean_latency_ms`, `mean_tool_calls`. `TestVerdict` has
+  `test_id`, `label`, `reason`, `old`, `new`, `diff`, `ci_low`, `ci_high`,
+  `adjusted_ci_low`, `adjusted_ci_high`, `runs_needed`, `cost_change`, `latency_change`,
+  `tool_calls_change`, `error_warning`. `SuiteVerdict` has `tests` (by test id), `counts`
+  (every label, also those at 0), the three `has_*`, and the settings used, including
+  `min_valid_runs`. What can't be computed is `None`.
+- **Two intervals:** `ci_low` and `ci_high` are at `confidence`. `adjusted_ci_*` are at the
+  Bonferroni level, and decide REGRESSION and IMPROVEMENT; with one test, or without
+  correction, they are the same. m counts every test in the results, also those with too
+  little data. The `reason` shows the interval that decided, with its own confidence level.
+- **Order:** rules 1 to 5 in turn. So a drop that is significant only before the correction
+  is NO_CHANGE or RUN_MORE by rules 4 and 5; the `reason` then says that the drop is not
+  confirmed once all m tests are accounted for.
+- **`runs_needed`** is set for RUN_MORE only: `ceil(z^2 * (v_old + v_new) / w^2)` with
+  `v = p * (1 - p)` and p kept within 0.05 to 0.95. If |d| < margin, `w = margin - |d|` and
+  z is at `confidence` (rule 5). If |d| >= margin that width is impossible, and what more
+  runs can show is a difference, so `w = |d|` and z is at the Bonferroni level. It is always
+  more than the valid runs either version already has, except that 1000 stays the cap.
+- **Latency** of a run is the sum of its turns' `latency_ms`; **tool calls** is the length
+  of `tool_path`. A run that reports no latency or cost is left out of that mean.
+- **Exact comparisons:** differences of rates are compared so that float noise can't change a
+  result: error rates of 0.1 and 0.3 differ by 0.2 and give a warning.
+- **`reason`:** one line. Rounding never makes a bound that excludes 0 look like 0.
+- **Example numbers:** 19/20 -> 11/20 has the 95% interval -0.612 to -0.133, so the "-0.16"
+  and "-16" above should read -0.13 and -13.
+
 ## Out of scope
 
 Path diff (Module 7), stopping runs early, the CLI and report formatting.
