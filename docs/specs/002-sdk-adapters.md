@@ -44,6 +44,8 @@ conv = await payease_bot.run([{"role": "user", "text": "My payment failed"}])
 
 1. `@agenttrial.tool` works on sync **and** async functions and keeps their name,
    signature and return value. Outside a recorded run it does nothing extra.
+   A sync function that returns a coroutine (e.g. an async function behind a plain
+   `functools.wraps` decorator) counts as async, for tools and agents.
 2. Inside a run, every tool call is recorded in call order with `name` (the function
    name, or `@agenttrial.tool(name="...")`), keyword-bound `args`, `result`, and
    `latency_ms`. If the tool raises, record `error` as `"<Type>: <message>"` and
@@ -55,9 +57,12 @@ conv = await payease_bot.run([{"role": "user", "text": "My payment failed"}])
    agent and returns a valid `Conversation`: the input messages as user/system turns, then
    one agent turn holding the reply text, all tool calls, summed tokens, latency, and
    `outcome.ended_by = "agent"`.
+   Latency is the agent's own time, without waiting for a free worker thread.
 5. If the agent raises, `.run` does **not** raise: it returns a Conversation with
    `outcome.ended_by = "error"` and `error = "<Type>: <message>"`, keeping any tool calls
    recorded before the crash.
+   This includes a `CancelledError` the agent raises itself; if the caller cancels the
+   run, `.run` raises `CancelledError` as usual.
 6. `agenttrial.record_usage(input_tokens=..., output_tokens=..., cost_usd=...)` adds to
    the current run; calling it several times sums. Outside a run it is a no-op.
 7. Recording must never break the agent: a bug in recording is logged with `logging`,
