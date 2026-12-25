@@ -112,8 +112,9 @@ The limits to know about:
     | 100% | 0% | 11% |
 
     With all calls failing it is mostly `INSUFFICIENT_DATA`.
-  - *A drop that only the judge sees* is also found less often when the new version's
-    judge calls fail.
+  - *A drop that only the judge sees* is also found less often when the new version's judge
+    calls fail: for a drop from 0.95 to 0.55, 89% of the time without an outage, 66% with 25%
+    of the calls failing and 29% with 50%.
   - *A real improvement is mostly withheld* when the new version's judge calls fail. A rise
     from 0.55 to 0.95 is called an `IMPROVEMENT` 89% of the time without an outage, 59% with
     10% of the calls failing and 18.5% with 25%. Otherwise it shows as `RUN_MORE` or
