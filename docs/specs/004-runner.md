@@ -11,12 +11,12 @@ import agenttrial
 suite = agenttrial.load_suite("examples/payease/tests.yaml")
 results = await agenttrial.run_suite(
     suite,
-    old=payease_bot_v1,          # objects made by @agenttrial.agent
+    old=payease_bot_v1,  # objects made by @agenttrial.agent
     new=payease_bot_v2,
     concurrency=5,
     max_cost_usd=2.00,
 )
-results.tests["refund_failed_payment"].old   # list[Conversation], one per run
+results.tests["refund_failed_payment"].old  # list[Conversation], one per run
 results.tests["refund_failed_payment"].new
 results.total_cost_usd
 ```
@@ -62,7 +62,8 @@ results.total_cost_usd
 8. If the caller cancels (Ctrl+C), stop starting runs, finish or cancel running ones,
    save what exists, and set `stopped_reason="cancelled"`. Otherwise `stopped_reason=None`.
    `run_suite` cancels the running runs, leaves them out, and **returns** the partial
-   results instead of raising `CancelledError`. Agents get the same 5 seconds to clean up. Tests that never ran have empty lists.
+   results instead of raising `CancelledError`. Agents get the same 5 seconds to clean up.
+   Tests that never ran have empty lists.
 9. Results are ordered by `run_index` within each test, whatever order runs finished in.
 10. Optional `on_progress(done: int, total: int)` callback after each run. `total` counts both
     versions. If the callback raises, the error type is logged and the suite goes on.
