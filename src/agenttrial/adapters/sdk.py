@@ -7,10 +7,12 @@ logged, never values or messages.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import copy
 import functools
 import inspect
 import logging
+import threading
 import time
 import uuid
 from collections.abc import Callable, Coroutine
@@ -24,6 +26,13 @@ _log = logging.getLogger("agenttrial")
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
+# The reply, what the agent raised, and the seconds the agent took.
+_Attempt = tuple[object, BaseException | None, float]
+
+
+class AgentRunError(RuntimeError):
+    """`.run` could not start the agent, so there is no run to report."""
 
 
 def _add_keywords(described: dict[str, Any], keywords: dict[str, Any]) -> None:
@@ -167,6 +176,82 @@ def _input_turns(messages: list[dict[str, Any]]) -> list[Turn]:
     return turns
 
 
+async def _call_in_thread(func: Callable[[list[dict[str, Any]]], Any], messages: Any) -> _Attempt:
+    """Call a sync function on a worker thread, which keeps the event loop free."""
+    handed_over = threading.Event()
+    accepted = abandoned = False
+    lock = threading.Lock()
+    unawaited: list[Coroutine[Any, Any, Any]] = []
+
+    def call() -> _Attempt:
+        # A pool queues work before it starts a thread, and may fail in between.
+        # Another worker could then run an agent we reported as not started.
+        handed_over.wait()
+        if not accepted:
+            return None, None, 0.0
+        # Timed here, so that waiting for a free thread doesn't count. Caught
+        # here, because a future can't carry StopIteration.
+        started = time.perf_counter()
+        try:
+            reply, failure = func(messages), None
+        except (Exception, asyncio.CancelledError) as exc:
+            reply, failure = None, exc
+        seconds = time.perf_counter() - started
+        if _is_coroutine(reply):
+            with lock:
+                if abandoned:
+                    cast("Coroutine[Any, Any, Any]", reply).close()
+                else:
+                    unawaited.append(cast("Coroutine[Any, Any, Any]", reply))
+        return reply, failure, seconds
+
+    try:
+        # The context is copied, so tools still find this run's recorder.
+        context = contextvars.copy_context()
+        future = asyncio.get_running_loop().run_in_executor(None, context.run, call)
+        accepted = True
+    except RuntimeError as exc:
+        raise AgentRunError(
+            "the agent was not started: the thread pool is shut down or can't start a thread"
+        ) from exc
+    finally:
+        handed_over.set()
+
+    try:
+        return await future
+    except asyncio.CancelledError:
+        # Nobody will await a coroutine the thread returns: close it, or Python warns.
+        with lock:
+            abandoned = True
+            for coroutine in unawaited:
+                coroutine.close()
+        raise
+
+
+async def _invoke(func: Callable[[list[dict[str, Any]]], Any], messages: Any) -> _Attempt:
+    """Call a sync or async agent once. Raises only if it was not its own doing."""
+    is_async = inspect.iscoroutinefunction(func)
+    reply: object = None
+    seconds = 0.0
+    if not is_async:
+        # Outside the `try` below: an AgentRunError from here is not a crash.
+        reply, failure, seconds = await _call_in_thread(func, messages)
+        if failure is not None:
+            return None, failure, seconds
+    try:
+        if is_async:
+            reply = func(messages)
+        if _is_coroutine(reply):
+            started = time.perf_counter()
+            try:
+                reply = await cast("Coroutine[Any, Any, object]", reply)
+            finally:
+                seconds += time.perf_counter() - started
+    except (Exception, asyncio.CancelledError) as exc:
+        return None, exc, seconds
+    return reply, None, seconds
+
+
 class AgentRun(Generic[P, R]):
     """An agent function that can also be run and recorded. Made by `agent`."""
 
@@ -190,7 +275,8 @@ class AgentRun(Generic[P, R]):
         """Call the agent once and return what happened.
 
         A crash of the agent is part of the result, not an exception. Invalid
-        input raises ValueError before the agent is called.
+        input raises ValueError before the agent is called, and AgentRunError
+        means it could not be started.
         """
         # Everything the Conversation could reject is checked first, so that a
         # bad input never costs a model call.
@@ -238,49 +324,47 @@ class AgentRun(Generic[P, R]):
             cost_usd=recorder.cost_usd(),
         )
 
-    async def _attempt(
-        self, messages: list[dict[str, Any]]
-    ) -> tuple[object, BaseException | None, float]:
-        """Return the reply or what the agent raised, and the seconds the agent took."""
+    async def _attempt(self, messages: list[dict[str, Any]]) -> _Attempt:
+        """Run the agent in a task of its own, to know who asked for a cancellation.
+
+        What the agent cancels is that task. Only the caller can cancel ours, so a
+        CancelledError while we wait is always the caller's.
+        """
         func = cast("Callable[[list[dict[str, Any]]], Any]", self._func)
-        task = cast("asyncio.Task[Any]", asyncio.current_task())
-        # Not zero if the surrounding task has handled a cancellation before.
-        cancellations = task.cancelling()
-        seconds = 0.0
+        # Kept if the task is cancelled before it could start.
+        attempt: _Attempt = (None, asyncio.CancelledError(), 0.0)
+        raised: BaseException | None = None
 
-        def call() -> tuple[object, BaseException | None, float]:
-            # Timed here, so that waiting for a free thread doesn't count. Caught
-            # here, because a future can't carry StopIteration.
-            started = time.perf_counter()
+        async def run_agent() -> None:
+            # Kept in variables, not as the task's result: a task that cancels
+            # itself and returns loses its result, and a KeyboardInterrupt raised
+            # by a task would stop the event loop before the caller sees it.
+            nonlocal attempt, raised
             try:
-                reply, failure = func(messages), None
-            except (Exception, asyncio.CancelledError) as exc:
-                reply, failure = None, exc
-            return reply, failure, time.perf_counter() - started
+                attempt = await _invoke(func, messages)
+            except asyncio.CancelledError:
+                pass
+            except BaseException as exc:
+                raised = exc
 
-        try:
-            if inspect.iscoroutinefunction(func):
-                reply = func(messages)
-            else:
-                # A thread keeps the event loop free, and to_thread copies the
-                # context, so tools still find this run's recorder.
-                reply, failure, seconds = await asyncio.to_thread(call)
-                if failure is not None:
-                    return None, failure, seconds
-            # Awaited here: on the caller's loop and inside the recording context.
-            if _is_coroutine(reply):
-                started = time.perf_counter()
-                try:
-                    reply = await cast("Coroutine[Any, Any, object]", reply)
-                finally:
-                    seconds += time.perf_counter() - started
-        except (Exception, asyncio.CancelledError) as exc:
-            # A new cancellation request means the caller wants the run to stop.
-            # Otherwise the CancelledError is the agent's own, so it is a crash.
-            if isinstance(exc, asyncio.CancelledError) and task.cancelling() > cancellations:
-                raise
-            return None, exc, seconds
-        return reply, None, seconds
+        running = asyncio.create_task(run_agent())
+        cancellation: asyncio.CancelledError | None = None
+        # `wait` never raises what the task did. Loops to let the agent clean up.
+        while not running.done():
+            try:
+                await asyncio.wait([running])
+            except asyncio.CancelledError as exc:
+                cancellation = exc
+                running.cancel()
+
+        # KeyboardInterrupt and SystemExit come before anything else.
+        if raised is not None and not isinstance(raised, Exception):
+            raise raised
+        if cancellation is not None:
+            raise cancellation
+        if raised is not None:
+            raise raised
+        return attempt
 
 
 def agent(*, version: str) -> Callable[[Callable[P, R]], AgentRun[P, R]]:
