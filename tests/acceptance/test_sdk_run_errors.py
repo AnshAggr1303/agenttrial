@@ -7,9 +7,14 @@ Three cases must never be mixed up:
 """
 
 import asyncio
+import contextlib
+import logging
+import re
 import threading
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
+from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures.thread import BrokenThreadPool
 from typing import Any, TypeVar
 
 import pytest
@@ -278,6 +283,182 @@ async def test_inner_agent_that_cannot_start_is_a_crash_of_the_outer_agent():
     assert_crashed(conv, "AgentRunError: ")
     assert_recorded(conv)
     assert called == []
+
+
+# A2. The thread pool took the work, but the agent has not started yet
+
+
+class WatchedPool(ThreadPoolExecutor):
+    """A real pool with one worker that tells when it has accepted a run."""
+
+    def __init__(self, initializer: Callable[[], object] | None = None) -> None:
+        super().__init__(max_workers=1, initializer=initializer)
+        self.accepted = asyncio.Event()
+
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Future[Any]:
+        future = super().submit(fn, *args, **kwargs)
+        self.accepted.set()  # asyncio submits from the event loop's own thread
+        return future
+
+    async def wait_until_accepted(self) -> None:
+        await asyncio.wait_for(self.accepted.wait(), TIMEOUT)
+
+    def drop_queued(self) -> None:
+        self.shutdown(wait=False, cancel_futures=True)
+
+
+@contextlib.contextmanager
+def busy_default_pool() -> Iterator[tuple[WatchedPool, threading.Event]]:
+    """A default executor whose only worker is busy until the event is set."""
+    started, release = threading.Event(), threading.Event()
+
+    def block() -> None:
+        started.set()
+        release.wait(TIMEOUT * 2)
+
+    pool = WatchedPool()
+    asyncio.get_running_loop().set_default_executor(pool)
+    try:
+        pool.submit(block)
+        # Otherwise `block` could still be in the queue, and be dropped with the run.
+        assert started.wait(TIMEOUT)
+        pool.accepted.clear()
+        yield pool, release
+    finally:
+        release.set()
+        # Returns when the worker has gone through everything that was queued.
+        pool.shutdown(wait=True)
+
+
+async def expect_not_started(run: Coroutine[Any, Any, Conversation]) -> None:
+    """Await `run` in the current task, and check that it raises a full AgentRunError."""
+    try:
+        conv = await run
+    except RuntimeError as exc:
+        error = exc
+    else:
+        pytest.fail(f"the run was recorded instead of raising AgentRunError: {conv.outcome}")
+    assert isinstance(error, agenttrial.AgentRunError), repr(error)
+    assert re.search(r"(?i)\bagent\b.*\bnot (be )?started\b", str(error))
+    assert error.__cause__ is not None
+
+
+@pytest.mark.parametrize("earlier_cancellations", [0, 1])
+async def test_queued_run_dropped_by_pool_shutdown_raises_agent_run_error(
+    earlier_cancellations: int,
+):
+    called: list[Messages] = []
+    bot = make_sync_agent(called)
+
+    async def caller() -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        for _ in range(earlier_cancellations):
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.sleep(TIMEOUT)
+        await expect_not_started(bot.run(hello()))
+        assert cancel_requests() == earlier_cancellations
+
+    with busy_default_pool() as (pool, _):
+        running = asyncio.create_task(in_own_task(caller()))
+        await pool.wait_until_accepted()
+        pool.drop_queued()
+        await running
+
+    assert called == []
+
+
+async def test_queued_run_survives_a_plain_pool_shutdown():
+    called: list[Messages] = []
+    bot = make_sync_agent(called)
+
+    with busy_default_pool() as (pool, release):
+        running = asyncio.create_task(in_own_task(bot.run(hello())))
+        await pool.wait_until_accepted()
+        pool.shutdown(wait=False)
+        release.set()
+        conv = await running
+
+    assert_replied(conv)
+    assert called == [hello()]
+
+
+async def test_pool_that_breaks_after_accepting_the_run_raises_agent_run_error(
+    caplog: pytest.LogCaptureFixture,
+):
+    # The pool logs the initializer's traceback, which is only noise here.
+    caplog.set_level(logging.CRITICAL + 1, logger="concurrent.futures")
+    called: list[Messages] = []
+    bot = make_sync_agent(called)
+    release = threading.Event()
+
+    def broken_initializer() -> None:
+        release.wait(TIMEOUT * 2)
+        raise ValueError("no worker for you")
+
+    pool = WatchedPool(broken_initializer)
+    asyncio.get_running_loop().set_default_executor(pool)
+    try:
+        first = asyncio.create_task(in_own_task(expect_not_started(bot.run(hello()))))
+        await pool.wait_until_accepted()
+        release.set()
+        await first
+        # Now the pool is known to be broken, and refuses the work right away.
+        await in_own_task(expect_not_started(bot.run(hello())))
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+
+    assert called == []
+
+
+@pytest.mark.parametrize("pool_drop", ["none", "before_cancel", "after_cancel"])
+async def test_caller_cancelling_a_queued_run_gets_cancelled_error(pool_drop: str):
+    called: list[Messages] = []
+    bot = make_sync_agent(called)
+
+    with busy_default_pool() as (pool, _):
+        task = asyncio.create_task(bot.run(hello()))
+        await pool.wait_until_accepted()
+        # No await in between, so that the run sees both at once.
+        if pool_drop == "before_cancel":
+            pool.drop_queued()
+        task.cancel()
+        if pool_drop == "after_cancel":
+            pool.drop_queued()
+        await asyncio.wait({task}, timeout=TIMEOUT)
+
+        assert task.done(), "the run is stuck"
+        assert task.cancelled(), "the caller's cancellation was swallowed"
+
+    # The worker is through its queue by now, so a late call would show up.
+    assert called == []
+
+
+@pytest.mark.parametrize("pool_shut_down", [False, True])
+@pytest.mark.parametrize(
+    "error",
+    [BrokenThreadPool("own"), asyncio.CancelledError("own"), FutureCancelledError("own")],
+    ids=["BrokenThreadPool", "asyncio.CancelledError", "futures.CancelledError"],
+)
+async def test_started_sync_agent_that_raises_a_pool_like_error_is_a_crash(
+    error: BaseException, pool_shut_down: bool
+):
+    pool = WatchedPool()
+    asyncio.get_running_loop().set_default_executor(pool)
+
+    @agenttrial.agent(version="v1")
+    def bot(messages: Messages) -> str:
+        record_something()
+        if pool_shut_down:
+            pool.drop_queued()  # doesn't touch this run: it has started
+        raise error
+
+    conv = await in_own_task(bot.run(hello()))
+
+    assert_crashed(conv, f"{type(error).__name__}: own")
+    assert_recorded(conv)
 
 
 # B. The agent's own CancelledError is a crash
