@@ -104,7 +104,7 @@ These fill gaps in the rules above. Where a number above can't be right, it says
   1, `correction` is `"bonferroni"` or `"none"`; anything else raises `ValueError`.
 - **Input:** `scores` must be the scores of exactly these `results`: the same tests, versions
   and run numbers, or `ValueError` names the test. `status` alone decides what is valid.
-- **Models:** `VersionStats` has `passes`, `valid_runs`, `errors`, `pass_rate`, `pass_at_k`,
+- **Models:** `VersionStats` has `passes`, `valid_runs`, `errors`, `unjudged`, `pass_rate`, `pass_at_k`,
   `error_rate`, `mean_cost_usd`, `mean_latency_ms`, `mean_tool_calls`. `TestVerdict` has
   `test_id`, `label`, `reason`, `old`, `new`, `diff`, `ci_low`, `ci_high`,
   `adjusted_ci_low`, `adjusted_ci_high`, `runs_needed`, `cost_change`, `latency_change`,
@@ -118,7 +118,7 @@ These fill gaps in the rules above. Where a number above can't be right, it says
 - **Order:** rules 1 to 5 in turn. So a drop that is significant only before the correction
   is NO_CHANGE or RUN_MORE by rules 4 and 5; the `reason` then says that the drop is not
   confirmed once all m tests are accounted for.
-- **`runs_needed`** is set for RUN_MORE only: `ceil(z^2 * (v_old + v_new) / w^2)` with
+- **`runs_needed`** is set for RUN_MORE only (but see rule 19): `ceil(z^2 * (v_old + v_new) / w^2)` with
   `v = p * (1 - p)` and p kept within 0.05 to 0.95. If |d| < margin, `w = margin - |d|` and
   z is at `confidence` (rule 5). If |d| >= margin that width is impossible, and what more
   runs can show is a difference, so `w = |d|` and z is at the Bonferroni level. It is always
@@ -132,6 +132,33 @@ These fill gaps in the rules above. Where a number above can't be right, it says
   `reason` in the same way as drops.
 - **Example numbers:** 19/20 -> 11/20 has the 95% interval -0.612 to -0.133, so the "-0.16"
   and "-16" above should read -0.13 and -13.
+
+## Safeguard against judge outages
+
+Added after the first review. By rule 13 a run that fails a check stays `"fail"` when the
+judge errors, while a run that passed its checks becomes an error and is left out. So an
+outage leaves mostly failures, and unchanged versions could get REGRESSION.
+
+16. **Unjudged runs** are runs that passed their checks but whose judge call errored: status
+    `"error"` although the Conversation didn't error. `VersionStats.unjudged` counts them;
+    they are also part of `errors`, and still not valid runs.
+17. **REGRESSION** is only given if it also holds with the unjudged runs of both versions
+    counted as passes (and as valid runs).
+18. **IMPROVEMENT** is only given if it also holds with them counted as fails, and also with
+    them counted as passes. The second is what stops an outage of the *old* version's judge
+    calls from showing a false improvement; counting as fails can't do that.
+19. If the safeguard takes a label away, the label is RUN_MORE, never NO_CHANGE. The
+    `reason` says so, with the label, the number of unjudged runs per version that has any,
+    and what to do, e.g. "new passes 6/14 vs 17/20; would be REGRESSION, but 6 new runs
+    weren't judged (judge errors); score again". `runs_needed` is None: scoring again
+    settles it, not more runs.
+20. The safeguard uses the same corrected confidence as rules 2 and 3 (rule 6). It never
+    creates a REGRESSION or IMPROVEMENT, comes after rule 1, and changes nothing when there
+    are no unjudged runs. `diff`, the intervals and the rates stay those of the valid runs.
+21. Calibration, exact and simulated, for identical versions at p = 0.8 and n = 20, with 0,
+    25, 50 and 100% of one version's judge calls failing: false REGRESSION <= 3% and false
+    IMPROVEMENT <= 3%, whichever version has the outage. A drop from 0.95 to 0.55 is still
+    found at >= 87% when the new version's judge calls fail.
 
 ## Out of scope
 
