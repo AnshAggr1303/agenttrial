@@ -63,3 +63,49 @@ def test_yaml_set_is_not_a_list(tmp_path: Path, text: str, field: str):
     # A set has no order, and order is what several of these fields are about.
     lines = message_for(tmp_path, text).splitlines()[1:]
     assert [line.strip() for line in lines] == [f"{field}: Input should be a valid list"]
+
+
+def test_every_repeated_key_is_listed(tmp_path: Path):
+    # No __cause__ here, so message_for doesn't fit: no exception led to this error.
+    path = tmp_path / "tests.yaml"
+    path.write_text(
+        "suite: a\n"
+        "suite: b\n"
+        "tests:\n"
+        "  - {id: one, input: Hi, input: Yo}\n"
+        "  - {input: Hi, runs: 1, runs: 2}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SuiteError) as caught:
+        load_suite(path)
+    assert [line.strip() for line in str(caught.value).splitlines()[1:]] == [
+        "line 2: repeated key 'suite'",
+        "test 'one': line 4: repeated key 'input'",
+        "tests entry #2: line 5: repeated key 'runs'",
+    ]
+
+
+def test_duplicate_id_alone_is_reported_once(tmp_path: Path):
+    message = message_for(
+        tmp_path, "suite: s\ntests:\n  - {id: a, input: Hi}\n  - {id: a, input: Yo}\n"
+    )
+    assert message.splitlines()[1:] == ["  duplicate test id: a"]
+
+
+def test_nested_aliases_are_walked_once(tmp_path: Path):
+    # 2**40 paths lead to the first list, so a walk that follows each would never end.
+    levels = "".join(f"        x{n}: &x{n} [*x{n - 1}, *x{n - 1}]\n" for n in range(1, 41))
+    path = tmp_path / "tests.yaml"
+    path.write_text(
+        "suite: s\ntests:\n  - id: a\n    input: Hi\n    expect:\n      args:\n"
+        f"       refund:\n        x0: &x0 [1]\n{levels}",
+        encoding="utf-8",
+    )
+    assert [case.id for case in load_suite(path).tests] == ["a"]
+
+
+def test_non_ascii_path_is_shown_as_written(tmp_path: Path):
+    path = tmp_path / "pruebas ñ 测试.yaml"
+    with pytest.raises(SuiteError) as caught:
+        load_suite(path)
+    assert str(caught.value).startswith(f"{path}: cannot read file")
