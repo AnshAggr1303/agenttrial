@@ -34,7 +34,8 @@ What the `@agenttrial.agent` and `@agenttrial.tool` decorators don't handle yet:
   because the thread doesn't inherit the run's context. Use `asyncio.to_thread`.
 - **Context variables an agent sets** aren't visible to the caller after `.run`.
 - **Sync agents can't be interrupted.** After a cancelled or timed-out run, their thread
-  goes on until the function returns, and Python can't exit before that.
+  goes on until the function returns, and Python can't exit before that. The same goes
+  for an async agent that ignores being cancelled.
 
 ## Roadmap
 
