@@ -5,9 +5,11 @@ they prove. Agents wait for events, not for fixed times, wherever that is possib
 """
 
 import asyncio
+import builtins
 import gc
 import inspect
 import logging
+import math
 import os
 import random
 import signal
@@ -15,7 +17,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -540,6 +542,84 @@ async def test_rule4_more_runs_at_once_than_the_default_thread_pool(is_async: bo
     assert overlap.peak == 40
 
 
+class Threads:
+    """The threads alive during a suite that were not there before it."""
+
+    def __init__(self) -> None:
+        self.before = set(threading.enumerate())
+        self.peak = 0
+
+    def alive(self) -> set[threading.Thread]:
+        return set(threading.enumerate()) - self.before
+
+    def look(self) -> None:
+        # Threads of a pool stay, so one that grows too much is seen by a later run.
+        self.peak = max(self.peak, len(self.alive()))
+
+
+@pytest.mark.parametrize("concurrency", [1, 4, 16])
+async def test_rule4_fast_sync_agents_never_have_more_threads_than_concurrency(
+    concurrency: int, tmp_path: Path
+):
+    threads = Threads()
+
+    def body(messages: Messages) -> str:
+        threads.look()
+        return "ok"
+
+    results = await limited(
+        run_suite(
+            make_suite(case(runs=100)),
+            old=make_agent("v1", body, is_async=False),
+            new=make_agent("v2", body, is_async=False),
+            concurrency=concurrency,
+            runs_dir=tmp_path,
+        )
+    )
+    assert_all_ok(results, 200)
+    assert 1 <= threads.peak <= concurrency
+
+
+@pytest.mark.parametrize("ending", ["complete", "cancelled", "runner fails"])
+async def test_rule4_threads_go_away_when_the_suite_ends(ending: str, tmp_path: Path):
+    threads = Threads()
+    release = threading.Event()
+    starts: list[int] = []
+
+    def body(messages: Messages) -> str:
+        threads.look()
+        starts.append(1)
+        if ending == "cancelled":
+            release.wait(2 * TIMEOUT)
+        return "ok"
+
+    def old_body(messages: Messages) -> str:
+        if ending == "runner fails":
+            # Before any v1 run is saved, a file is in the way of its directory:
+            # like a full disk, but only here.
+            [run_dir] = tmp_path.iterdir()
+            (run_dir / "v1").touch()
+        return body(messages)
+
+    work = run_suite(
+        make_suite(case(runs=10)),
+        old=make_agent("v1", old_body, is_async=False),
+        new=make_agent("v2", body, is_async=False),
+        concurrency=3,
+        runs_dir=tmp_path,
+    )
+    with released(release):
+        if ending == "complete":
+            assert_all_ok(await limited(work), 20)
+        elif ending == "cancelled":
+            assert (await cancel_when(lambda: starts, work)).stopped_reason == "cancelled"
+        else:
+            with pytest.raises(OSError):
+                await limited(work)
+    assert threads.peak >= 1
+    await until(lambda: not threads.alive())
+
+
 # Rule 5: timeouts
 
 
@@ -720,6 +800,40 @@ async def test_rule5_stuck_thread_gives_its_slot_back(tmp_path: Path):
     assert_timed_out(results.tests["stuck"].old[0])
     after = [*results.tests["after"].old, *results.tests["after"].new]
     assert [conv.outcome.error for conv in after] == [None] * 6
+
+
+@pytest.mark.parametrize("concurrency", [1, 3])
+async def test_rule5_many_stuck_threads_in_a_row_leave_room_for_later_runs(
+    concurrency: int, tmp_path: Path
+):
+    release = threading.Event()
+    threads = Threads()
+    stuck = 2 * (concurrency + 1)
+
+    def body(messages: Messages) -> str:
+        threads.look()
+        if messages[0]["text"] == "stuck":
+            release.wait(2 * TIMEOUT)
+        return "ok"
+
+    with released(release):
+        results = await limited(
+            run_suite(
+                make_suite(case("stuck", runs=stuck // 2), case("after", runs=60)),
+                old=make_agent("v1", body, is_async=False),
+                new=make_agent("v2", body, is_async=False),
+                concurrency=concurrency,
+                run_timeout_s=0.5,
+                runs_dir=tmp_path,
+            )
+        )
+        assert not release.is_set()
+    for conv in [*results.tests["stuck"].old, *results.tests["stuck"].new]:
+        assert_timed_out(conv)
+    after = [*results.tests["after"].old, *results.tests["after"].new]
+    assert [conv.outcome.error for conv in after] == [None] * 120
+    # Stuck threads come on top of the limit, but not one thread per run.
+    assert stuck <= threads.peak <= 2 * concurrency + stuck
 
 
 @pytest.mark.parametrize("ending", ["cleans up", "replies", "raises"])
@@ -1096,6 +1210,81 @@ async def test_rule7_crashed_runs_count_for_the_budget(tmp_path: Path):
     assert (results.total_cost_usd, results.stopped_reason) == (1.0, "budget")
 
 
+async def test_rule7_float_noise_is_not_above_the_cap(tmp_path: Path):
+    # Adding 0.1 a hundred times gives a little more or less than 10.
+    starts: list[str] = []
+    results = await limited(
+        run_suite(
+            make_suite(case(runs=60)),
+            old=paid_agent("v1", starts, 0.1),
+            new=paid_agent("v2", starts, 0.1),
+            concurrency=1,
+            max_cost_usd=10,
+            runs_dir=tmp_path,
+        )
+    )
+    assert len(starts) == len(conversations(results)) == 101
+    assert results.stopped_reason == "budget"
+    assert results.total_cost_usd == pytest.approx(10.1, rel=1e-9)
+
+
+async def test_rule7_costs_too_big_for_a_float_still_stop_the_suite(tmp_path: Path):
+    starts: list[str] = []
+    results = await limited(
+        run_suite(
+            make_suite(case(runs=3)),
+            old=paid_agent("v1", starts, 1e308),
+            new=paid_agent("v2", starts, 1e308),
+            concurrency=1,
+            max_cost_usd=1.5e308,
+            runs_dir=tmp_path,
+        )
+    )
+    assert starts == ["v1", "v2"]
+    assert results.stopped_reason == "budget"
+    assert 1.5e308 < results.total_cost_usd < INF
+    assert load_results(tmp_path / results.run_id) == results
+
+
+async def test_rule7_work_to_track_the_cost_is_linear_in_the_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Counts steps instead of seconds: costs read, and numbers added up."""
+    runs = 400
+    steps = 0
+    read, add, add_exactly = Conversation.__getattribute__, builtins.sum, math.fsum
+
+    def counting_read(conv: Conversation, name: str) -> Any:
+        nonlocal steps
+        steps += name == "cost_usd"
+        return read(conv, name)
+
+    def counted(numbers: Iterable[Any]) -> list[Any]:
+        nonlocal steps
+        found = list(numbers)
+        steps += len(found)
+        return found
+
+    starts: list[str] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(Conversation, "__getattribute__", counting_read)
+        patch.setattr(builtins, "sum", lambda numbers, start=0: add(counted(numbers), start))
+        patch.setattr(math, "fsum", lambda numbers: add_exactly(counted(numbers)))
+        results = await limited(
+            run_suite(
+                make_suite(case(runs=runs // 2)),
+                old=paid_agent("v1", starts),
+                new=paid_agent("v2", starts, 0.5),
+                max_cost_usd=1000,
+                runs_dir=tmp_path,
+            )
+        )
+    assert_all_ok(results, runs)
+    assert results.total_cost_usd == 150
+    # Adding everything up again for each run takes over runs * runs / 2 = 80,000.
+    assert steps <= 20 * runs
+
+
 # Rule 8: cancelling
 
 
@@ -1212,6 +1401,98 @@ async def test_rule8_cancelled_before_the_first_run(tmp_path: Path):
     assert set(results.tests) == {"a", "b"}
     assert conversations(results) == []
     assert results.total_cost_usd == 0
+    assert saved(tmp_path) == results
+
+
+async def run_when_already_cancelled(
+    work: Coroutine[Any, Any, T], *, delivered: bool, ready: Callable[[], object], requests: int
+) -> T:
+    """Await `work` in a task that was cancelled before, and cancel it `requests` times more.
+
+    Checks that the task still counts as cancelled once, as before `work`.
+    """
+
+    async def caller() -> T:
+        task = asyncio.current_task()
+        assert task is not None
+        if delivered:  # like a clean-up in an `except` or `finally`
+            with suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+        else:
+            task.cancel()
+        assert task.cancelling() == 1
+        result = await work
+        assert task.cancelling() == 1, "not the number of requests from before run_suite"
+        await asyncio.sleep(0)  # nothing is left to be raised either
+        return result
+
+    async def cancel() -> T:
+        task = asyncio.create_task(caller())
+        await asyncio.sleep(0)
+        if delivered:
+            task.cancel()
+        if requests:
+            await until(lambda: ready() or task.done())
+            assert not task.done(), "the suite ended before it was cancelled"
+            for _ in range(requests):
+                task.cancel()
+        await asyncio.wait({task})
+        assert not task.cancelled(), "run_suite raised CancelledError"
+        return task.result()
+
+    return await limited(cancel())
+
+
+async def test_rule8_suite_in_the_clean_up_of_a_cancelled_task_is_complete(tmp_path: Path):
+    results = await run_when_already_cancelled(
+        run_suite(make_suite(case(runs=2)), old=quick("v1"), new=quick("v2"), runs_dir=tmp_path),
+        delivered=True,
+        ready=lambda: True,
+        requests=0,
+    )
+    assert_all_ok(results, 4)
+    assert saved(tmp_path) == results
+
+
+@pytest.mark.parametrize("requests", [1, 2])
+async def test_rule8_cancelling_again_only_undoes_the_new_requests(requests: int, tmp_path: Path):
+    starts: list[str] = []
+
+    @agenttrial.agent(version="v1")
+    async def old(messages: Messages) -> str:
+        starts.append("v1")
+        if len(starts) > 1:
+            await asyncio.Event().wait()
+        return "ok"
+
+    results = await run_when_already_cancelled(
+        run_suite(
+            make_suite(case(runs=3)), old=old, new=quick("v2"), concurrency=1, runs_dir=tmp_path
+        ),
+        delivered=True,
+        ready=lambda: len(starts) == 2,
+        requests=requests,
+    )
+    assert results.stopped_reason == "cancelled"
+    found = [(conv.agent_version, conv.run_index) for conv in conversations(results)]
+    assert found == [("v1", 0), ("v2", 0)]
+    assert saved(tmp_path) == results
+
+
+async def test_rule8_request_still_pending_when_the_suite_starts_is_kept(tmp_path: Path):
+    @agenttrial.agent(version="v1")
+    async def old(messages: Messages) -> str:
+        await asyncio.Event().wait()
+        return "never"
+
+    results = await run_when_already_cancelled(
+        run_suite(make_suite(case(runs=2)), old=old, new=quick("v2"), runs_dir=tmp_path),
+        delivered=False,
+        ready=lambda: True,
+        requests=0,
+    )
+    assert results.stopped_reason == "cancelled"
+    assert results.tests["t"].old == []
     assert saved(tmp_path) == results
 
 

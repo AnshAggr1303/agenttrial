@@ -447,6 +447,38 @@ async def test_edited_conversation(change: dict[str, Any], tmp_path: Path):
     refuse(run_dir, "old-bot", "refund", "0.json")
 
 
+def edit_run_numbers(run_dir: Path, test_id: str, **sides: list[int]) -> None:
+    """Change which runs of `test_id` results.json lists as `old` or `new`."""
+    path = run_dir / "results.json"
+    data = json.loads(path.read_bytes())
+    assert data["tests"][test_id].keys() >= sides.keys()
+    data["tests"][test_id].update(sides)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("numbers", [[0, 0, 1], [0, 1, 1], [0, 1, 0], [1, 1]], ids=repr)
+@pytest.mark.parametrize("side", ["old", "new"])
+async def test_repeated_run_number_in_results_json(side: str, numbers: list[int], tmp_path: Path):
+    # Every file is there and intact: only the list is wrong.
+    run_dir = tmp_path / (await simple_run(tmp_path)).run_id
+    edit_run_numbers(run_dir, "refund", **{side: numbers})
+    refuse(run_dir, "results.json")
+
+
+async def test_same_run_numbers_in_old_and_new_and_in_other_tests_are_fine(tmp_path: Path):
+    results = await limited(
+        run_suite(
+            make_suite("refund", "balance", runs=2),
+            old=quick("old-bot"),
+            new=quick("new-bot"),
+            runs_dir=tmp_path,
+        )
+    )
+    run_dir = tmp_path / results.run_id
+    edit_run_numbers(run_dir, "refund", old=[0, 1], new=[0, 1])
+    assert load_results(run_dir) == results
+
+
 async def test_missing_conversation_folder(tmp_path: Path):
     run_dir = tmp_path / (await simple_run(tmp_path)).run_id
     for path in (run_dir / "old-bot" / "refund").iterdir():
