@@ -31,6 +31,7 @@ What the `@agenttrial.agent` and `@agenttrial.tool` decorators don't handle yet:
 - **`functools.partial` tools** have no name of their own. Use `tool(name="...")(...)`.
 - **Tools called from a `threading.Thread` you start yourself** aren't recorded before
   Python 3.14. Use `asyncio.to_thread`.
+- **Context variables an agent sets** aren't visible to the caller after `.run`.
 - **Sync agents can't be interrupted.** After a cancelled run, their thread goes on until
   the function returns.
 
