@@ -79,6 +79,19 @@ Adaptive runs, which add runs only to undecided tests, are planned (issue #15).
 ## Consequences
 The limits to know about:
 
+- **A judge outage can cause a false `REGRESSION`.** While the judge is down, a run that
+  failed a check stays `fail`, but a run that passed its checks becomes `error` and is left
+  out (spec 006, rule 13), so the runs that remain are mostly or entirely failures. Take two
+  identical versions, 20 runs each, a suite of one test, a judge that would pass every run,
+  and calls that fail for the new version only. With a check pass rate of 0.8, the chance of
+  a false `REGRESSION` is 2.3% without an outage, 3.3% if 10% of the calls fail, 5.3% at
+  25%, 14% at 50% and 37% at 100%. With 0.7 it reaches 76% at 100%. An outage during the old
+  version's judge calls works the other way: it can hide a regression or show a false
+  `IMPROVEMENT`. So check `error_warning` and the error counts, recheck a `REGRESSION` that
+  has the warning, and score again after the outage (good judge answers are cached if the
+  judge has an identity, so only the missing ones are asked again). Outages that add less
+  than 20 points of errors give no warning. This only concerns tests that have both checks
+  and a judge.
 - **Runs are assumed independent.** Identical runs share one cached judge answer
   (spec 005), so one wrong judge answer counts for several runs. Rate limits or outages
   that hit several runs together also break independence.
@@ -92,9 +105,13 @@ The limits to know about:
   cause this, which is one more reason to heed the error warning.
 - **Excluding errors can hide a version that crashes on just the hard cases.** Hence the
   warning.
-- **A real drop of exactly the margin** is called `NO_CHANGE` about 3% of the time.
+- **A real drop of exactly the margin** is called `NO_CHANGE` up to about 4% of the time at
+  20 runs.
 - **`runs_needed` is a rough estimate.** For a drop close to the margin it goes up to its
   cap of 1000. From the margin on, it estimates the runs that would show a difference,
-  which gives only about an even chance of a clear answer.
+  which gives only about an even chance of a clear answer. It can be too low as well as too
+  high: for 5/5 against 5/5 it says 10 runs although 16 are needed, and for 17/20 to 14/20
+  it says 519, although the same rates at 80 runs (68/80 to 56/80) are already a
+  `REGRESSION`.
 - **Don't keep looking until it is significant.** Adding runs, checking again and stopping
   at the first `REGRESSION` raises the false alarm rate.
