@@ -21,6 +21,7 @@ from agenttrial.format import (
 )
 from agenttrial.runner import RunResults, TestRuns, run_suite
 from agenttrial.suite import Expect, SuiteError, TestCase, TestSuite, load_suite
+from agenttrial.verdict import SuiteVerdict, TestVerdict, decide
 
 __version__ = "0.0.1"
 
@@ -39,15 +40,18 @@ __all__ = [
     "RunScore",
     "ScoreReport",
     "SuiteError",
+    "SuiteVerdict",
     "TestCase",
     "TestRuns",
     "TestScores",
     "TestSuite",
+    "TestVerdict",
     "TokenUsage",
     "ToolCall",
     "Turn",
     "__version__",
     "agent",
+    "decide",
     "load_suite",
     "record_usage",
     "run_suite",
