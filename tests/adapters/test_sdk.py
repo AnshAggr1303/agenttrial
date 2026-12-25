@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import threading
 from typing import Any
 
 import pytest
@@ -137,3 +139,92 @@ async def test_lone_surrogates_are_replaced():
     assert [turn.text for turn in conv.turns] == ["a\ufffd", "a\ufffd"]
     assert conv.test_id == "t\ufffd"
     assert Conversation.from_json(conv.to_json()) == conv
+
+
+class Disguised:
+    """An object that fails as soon as anything asks what class it is."""
+
+    @property
+    def __class__(self) -> type:  # pyright: ignore[reportIncompatibleMethodOverride]
+        raise RuntimeError("no class")
+
+
+async def test_a_reply_whose_class_property_raises_is_an_ordinary_wrong_reply():
+    @agent(version="v1")
+    def bot(messages: list[dict[str, Any]]) -> Any:
+        return Disguised()
+
+    @agent(version="v1")
+    async def async_bot(messages: list[dict[str, Any]]) -> Any:
+        return Disguised()
+
+    for conv in [await bot.run([]), await async_bot.run([])]:
+        assert conv.outcome.error == "TypeError: the agent must return a str, not Disguised"
+
+
+async def test_a_tool_result_whose_class_property_raises_is_returned_unchanged():
+    value = Disguised()
+
+    @tool
+    def make() -> Disguised:
+        return value
+
+    @agent(version="v1")
+    def bot(messages: list[dict[str, Any]]) -> str:
+        assert make() is value
+        return "done"
+
+    conv = await bot.run([])
+    assert conv.outcome.error is None
+    assert conv.tool_path == ["make"]
+
+
+async def test_a_keyword_named_like_a_positional_only_parameter_keeps_both():
+    @tool
+    def check(name: str, /, **fields: str) -> None: ...
+
+    @agent(version="v1")
+    def bot(messages: list[dict[str, Any]]) -> str:
+        check("a", name="b")
+        return "done"
+
+    conv = await bot.run([])
+    assert conv.turns[-1].tool_calls[0].args == {"name": "a", "**name": "b"}
+
+
+async def test_a_cancellation_handled_before_the_run_does_not_change_the_outcome():
+    @agent(version="v1")
+    async def bot(messages: list[dict[str, Any]]) -> str:
+        raise asyncio.CancelledError
+
+    async def clean_up_after_being_cancelled() -> Conversation:
+        task = asyncio.current_task()
+        assert task is not None
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.sleep(0)
+        assert task.cancelling() == 1
+        return await bot.run([])
+
+    conv = await asyncio.create_task(clean_up_after_being_cancelled())
+    assert conv.outcome.ended_by == "error"
+
+
+async def test_cancelling_a_sync_run_raises_cancelled_error():
+    release = threading.Event()
+    started = threading.Event()
+
+    @agent(version="v1")
+    def bot(messages: list[dict[str, Any]]) -> str:
+        started.set()
+        release.wait(10)
+        return "done"
+
+    task = asyncio.create_task(bot.run([]))
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()

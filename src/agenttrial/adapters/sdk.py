@@ -13,7 +13,8 @@ import inspect
 import logging
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from types import CoroutineType
 from typing import Any, Generic, ParamSpec, TypeVar, cast, overload
 
 from agenttrial.adapters.recorder import Call, clean_text, current, describe_error, recording
@@ -23,6 +24,14 @@ _log = logging.getLogger("agenttrial")
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
+
+def _add_keywords(described: dict[str, Any], keywords: dict[str, Any]) -> None:
+    # f(name, /, **kw) takes f("a", name="b"): the keyword is kept as "**name".
+    for key, value in keywords.items():
+        while key in described:
+            key = f"**{key}"
+        described[key] = value
 
 
 def _describe_args(
@@ -39,7 +48,7 @@ def _describe_args(
             # Wrong arguments: the function raises on its own. Keep what has a name.
             positional = [p.name for p in parameters.values() if p.kind <= p.POSITIONAL_OR_KEYWORD]
             described.update(zip(positional, args, strict=False))
-            described.update(kwargs)
+            _add_keywords(described, kwargs)
         else:
             for name, value in bound.arguments.items():
                 kind = parameters[name].kind
@@ -47,7 +56,7 @@ def _describe_args(
                     if value:
                         described[name] = list(value)
                 elif kind == inspect.Parameter.VAR_KEYWORD:
-                    described.update(value)
+                    _add_keywords(described, value)
                 else:
                     described[name] = value
         # An object's repr is noise at best, and may show the secrets it holds.
@@ -67,6 +76,23 @@ def _start_call(
     if recorder is None:
         return None
     return recorder.start_call(name, _describe_args(func, args, kwargs))
+
+
+def _is_coroutine(value: object) -> bool:
+    # inspect.iscoroutine without its look at __class__, which may be a property that
+    # raises. Tasks and futures don't count: the agent must get those back as they are.
+    return type(value) is CoroutineType
+
+
+async def _finish_later(call: Call, pending: Coroutine[Any, Any, Any]) -> Any:
+    """Await what a tool returned, and only then record how the call ended."""
+    try:
+        result = await pending
+    except BaseException as exc:
+        call.fail(exc)
+        raise
+    call.finish(result)
+    return result
 
 
 def _record_tool(func: Callable[P, R], name: str | None) -> Callable[P, R]:
@@ -100,6 +126,9 @@ def _record_tool(func: Callable[P, R], name: str | None) -> Callable[P, R]:
         except BaseException as exc:
             call.fail(exc)
             raise
+        # E.g. an async function behind a sync decorator: it has not run yet.
+        if _is_coroutine(result):
+            return cast("R", _finish_later(call, cast("Coroutine[Any, Any, Any]", result)))
         call.finish(result)
         return result
 
@@ -178,15 +207,14 @@ class AgentRun(Generic[P, R]):
         messages = copy.deepcopy(messages)
 
         with recording() as recorder:
-            started = time.perf_counter()
-            reply, failure = await self._attempt(messages)
-            latency_ms = round((time.perf_counter() - started) * 1000)
+            reply, failure, seconds = await self._attempt(messages)
 
         text, error = "", None
         if failure is not None:
             error = describe_error(failure)
-        elif isinstance(reply, str):
-            text = clean_text(reply)
+        # Not isinstance, which would run a __class__ property of the reply.
+        elif issubclass(type(reply), str):
+            text = clean_text(cast("str", reply))
         else:
             kind = type(reply).__name__
             error = describe_error(TypeError(f"the agent must return a str, not {kind}"))
@@ -196,7 +224,7 @@ class AgentRun(Generic[P, R]):
                 role="agent",
                 text=text,
                 tool_calls=recorder.tool_calls(),
-                latency_ms=latency_ms,
+                latency_ms=round(seconds * 1000),
                 tokens=recorder.tokens(),
             )
         )
@@ -210,25 +238,49 @@ class AgentRun(Generic[P, R]):
             cost_usd=recorder.cost_usd(),
         )
 
-    async def _attempt(self, messages: list[dict[str, Any]]) -> tuple[object, Exception | None]:
-        """Return the reply, or the exception the agent raised."""
+    async def _attempt(
+        self, messages: list[dict[str, Any]]
+    ) -> tuple[object, BaseException | None, float]:
+        """Return the reply or what the agent raised, and the seconds the agent took."""
         func = cast("Callable[[list[dict[str, Any]]], Any]", self._func)
-        if inspect.iscoroutinefunction(func):
-            try:
-                return await func(messages), None
-            except Exception as exc:
-                return None, exc
+        task = cast("asyncio.Task[Any]", asyncio.current_task())
+        # Not zero if the surrounding task has handled a cancellation before.
+        cancellations = task.cancelling()
+        seconds = 0.0
 
-        def call() -> tuple[object, Exception | None]:
-            # Caught inside the thread: a future can't carry StopIteration.
+        def call() -> tuple[object, BaseException | None, float]:
+            # Timed here, so that waiting for a free thread doesn't count. Caught
+            # here, because a future can't carry StopIteration.
+            started = time.perf_counter()
             try:
-                return func(messages), None
-            except Exception as exc:
-                return None, exc
+                reply, failure = func(messages), None
+            except (Exception, asyncio.CancelledError) as exc:
+                reply, failure = None, exc
+            return reply, failure, time.perf_counter() - started
 
-        # A thread keeps the event loop free, and to_thread copies the context,
-        # so tools still find this run's recorder.
-        return await asyncio.to_thread(call)
+        try:
+            if inspect.iscoroutinefunction(func):
+                reply = func(messages)
+            else:
+                # A thread keeps the event loop free, and to_thread copies the
+                # context, so tools still find this run's recorder.
+                reply, failure, seconds = await asyncio.to_thread(call)
+                if failure is not None:
+                    return None, failure, seconds
+            # Awaited here: on the caller's loop and inside the recording context.
+            if _is_coroutine(reply):
+                started = time.perf_counter()
+                try:
+                    reply = await cast("Coroutine[Any, Any, object]", reply)
+                finally:
+                    seconds += time.perf_counter() - started
+        except (Exception, asyncio.CancelledError) as exc:
+            # A new cancellation request means the caller wants the run to stop.
+            # Otherwise the CancelledError is the agent's own, so it is a crash.
+            if isinstance(exc, asyncio.CancelledError) and task.cancelling() > cancellations:
+                raise
+            return None, exc, seconds
+        return reply, None, seconds
 
 
 def agent(*, version: str) -> Callable[[Callable[P, R]], AgentRun[P, R]]:
