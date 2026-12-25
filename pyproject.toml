@@ -22,6 +22,9 @@ dependencies = [
     "pyyaml>=6.0",
 ]
 
+[project.optional-dependencies]
+anthropic = ["anthropic>=0.40"]
+
 [project.urls]
 Homepage = "https://github.com/AnshAggr1303/agenttrial"
 Issues = "https://github.com/AnshAggr1303/agenttrial/issues"
