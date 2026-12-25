@@ -1,5 +1,6 @@
 """AgentTrial: put every agent change on trial."""
 
+from agenttrial.adapters import AgentRun, agent, record_usage, tool
 from agenttrial.format import (
     SCHEMA_VERSION,
     Conversation,
@@ -14,6 +15,7 @@ __version__ = "0.0.1"
 
 __all__ = [
     "SCHEMA_VERSION",
+    "AgentRun",
     "Conversation",
     "Expect",
     "Outcome",
@@ -24,5 +26,8 @@ __all__ = [
     "ToolCall",
     "Turn",
     "__version__",
+    "agent",
     "load_suite",
+    "record_usage",
+    "tool",
 ]
