@@ -8,7 +8,7 @@ from agenttrial.format import (
     ToolCall,
     Turn,
 )
-from agenttrial.suite import Expect, TestCase, TestSuite, load_suite
+from agenttrial.suite import Expect, SuiteError, TestCase, TestSuite, load_suite
 
 __version__ = "0.0.1"
 
@@ -17,6 +17,7 @@ __all__ = [
     "Conversation",
     "Expect",
     "Outcome",
+    "SuiteError",
     "TestCase",
     "TestSuite",
     "TokenUsage",

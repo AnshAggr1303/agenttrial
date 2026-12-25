@@ -6,6 +6,7 @@ The runner and evaluators read these objects. See docs/specs/003-test-suite.md.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
@@ -14,6 +15,14 @@ DEFAULT_RUNS = 10
 
 # Strict: "4" or true in a file is a mistake, not a number to guess at.
 _Runs = Annotated[int, Field(strict=True, ge=1, le=1000)]
+
+# Like ToolCall.name: an empty name could never match a call.
+_ToolName = Annotated[str, Field(min_length=1)]
+
+
+def repeated_ids(ids: Iterable[str]) -> list[str]:
+    """Each id that appears more than once, listed once."""
+    return [i for i, n in Counter(ids).items() if n > 1]
 
 
 class _Model(BaseModel):
@@ -33,10 +42,10 @@ class _Defaults(_Model):
 # List fields are strict: lax mode also takes a set (YAML's !!set), which has no order
 # and can't be indexed when reporting errors. Items are still validated as usual.
 class Expect(_Model):
-    tools_in_order: list[str] = Field(default_factory=list, strict=True)
-    tools_not_called: list[str] = Field(default_factory=list, strict=True)
+    tools_in_order: list[_ToolName] = Field(default_factory=list, strict=True)
+    tools_not_called: list[_ToolName] = Field(default_factory=list, strict=True)
     max_tool_calls: int | None = Field(default=None, strict=True, ge=0)
-    args: dict[str, dict[str, Any]] = Field(default_factory=dict)  # tool name -> its args
+    args: dict[_ToolName, dict[str, Any]] = Field(default_factory=dict)  # tool name -> its args
     reply_contains: list[str] = Field(default_factory=list, strict=True)  # matched ignoring case
 
     @model_validator(mode="after")
@@ -80,7 +89,7 @@ class TestSuite(_Model):
 
     @model_validator(mode="after")
     def _unique_ids(self) -> Self:
-        repeated = [i for i, n in Counter(case.id for case in self.tests).items() if n > 1]
+        repeated = repeated_ids(case.id for case in self.tests)
         if repeated:
             raise ValueError(f"duplicate test id: {', '.join(repeated)}")
         return self
