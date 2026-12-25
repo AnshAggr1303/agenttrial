@@ -1,6 +1,6 @@
 suite: payease
 defaults:
-  runs: 10              # runs per version per test
+  runs: 20              # runs per version per test
 tests:
   - id: refund_failed_payment
     input: "My Rs 1500 payment failed but the money got deducted"

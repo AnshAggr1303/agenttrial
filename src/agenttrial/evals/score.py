@@ -107,12 +107,19 @@ class _Scorer:
                         verdict = answer
                     else:
                         error = answer
-        passed = all(check.passed for check in checks) and (verdict is None or verdict.passed)
+        # A failed check decides alone: a judge outage must not turn failures into errors.
+        failed = not all(check.passed for check in checks)
+        if not failed and error is not None:
+            status = "error"
+        elif failed or (verdict is not None and not verdict.passed):
+            status = "fail"
+        else:
+            status = "pass"
         return RunScore(
             test_id=case.id,
             version=conversation.agent_version,
             run_index=conversation.run_index or 0,
-            status="error" if error is not None else "pass" if passed else "fail",
+            status=status,
             checks=checks,
             judge=verdict,
             error=error,

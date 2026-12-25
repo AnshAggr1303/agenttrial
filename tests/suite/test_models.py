@@ -12,8 +12,8 @@ def test_shared_test_case_keeps_each_suites_default():
     second = TestSuite(suite="second", tests=[case])
 
     assert first.tests[0].effective_runs == 30
-    assert second.tests[0].effective_runs == 10
-    assert case.effective_runs == 10
+    assert second.tests[0].effective_runs == 20
+    assert case.effective_runs == 20
     assert first.tests[0].runs is None  # the default is not written into the user's field
 
 

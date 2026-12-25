@@ -62,3 +62,44 @@ def test_zero_tool_calls_is_a_rule():
 
 def test_reply_is_compared_with_casefold():
     assert detail({"reply_contains": ["STRASSE"]}, conversation(reply="Hauptstra\u00dfe")) == ""
+
+
+class Uncomparable:
+    def __eq__(self, other: object) -> bool:
+        raise RuntimeError("no")
+
+    def __repr__(self) -> str:
+        return "Uncomparable()"
+
+
+@pytest.mark.parametrize("value", [Uncomparable(), [Uncomparable()]], ids=["plain", "in a list"])
+def test_args_that_cannot_be_compared_differ(value: Any):
+    run = conversation(("pay", {}))
+    run.turns[0].tool_calls[0].args["a"] = value  # only a hand-built run can hold it
+    assert "a expected 1, got " in detail({"args": {"pay": {"a": 1}}}, run)
+
+
+def test_args_that_look_the_same_are_said_to_differ():
+    nan = float("nan")
+    text = detail({"args": {"pay": {"a": nan}}}, conversation(("pay", {"a": nan})))
+    assert text == "pay: a expected nan, got nan (not equal, though they look the same)"
+
+
+def test_args_names_the_place_in_a_long_value():
+    wanted = [{"note": "n" * 300, "id": 1}]
+    got = [{"note": "n" * 300, "id": 2}]
+    text = detail({"args": {"pay": {"a": wanted}}}, conversation(("pay", {"a": got})))
+    assert text == "pay: a at [0]['id']: expected 1, got 2"
+
+
+def test_args_of_a_value_that_contains_itself():
+    one: list[Any] = ["x" * 300]
+    one.append(one)
+    run = conversation(("pay", {}))
+    run.turns[0].tool_calls[0].args["a"] = one
+    assert len(detail({"args": {"pay": {"a": ["x" * 300, []]}}}, run)) < 1000
+
+
+def test_reply_phrases_of_ordinary_length_are_shown_whole():
+    phrase = "your refund of Rs 1500 will reach your account in five working days"
+    assert phrase in detail({"reply_contains": [phrase]}, conversation(reply="no"))
