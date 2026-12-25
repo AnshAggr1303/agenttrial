@@ -13,6 +13,7 @@ verdict per test: real regression, noise, or run more. Read
 ## Commands
 - `uv sync` install, `./scripts/verify.sh` run every gate (ruff, pyright, pytest).
 - A task is not done until `./scripts/verify.sh` passes.
+- Stress tests: at most 2,000 runs, write to a temp dir, and delete it in a finally block.
 
 ## Code style
 - Python 3.11+, async-first inside, typed everywhere, Pydantic v2 models.

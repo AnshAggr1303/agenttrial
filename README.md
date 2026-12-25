@@ -37,6 +37,15 @@ What the `@agenttrial.agent` and `@agenttrial.tool` decorators don't handle yet:
   goes on until the function returns, and Python can't exit before that. The same goes
   for an async agent that ignores being cancelled.
 
+What `run_suite` doesn't handle yet:
+
+- **Async agents stuck in `asyncio.to_thread`** can make healthy runs time out. Such
+  threads can't be interrupted, so they keep occupying asyncio's shared default pool.
+  Other async agents that use `asyncio.to_thread` then wait for a free thread, and that
+  wait counts as their own time.
+- **`asyncio.timeout` around `run_suite`** doesn't raise `TimeoutError`. You get partial
+  results with `stopped_reason` `"cancelled"`.
+
 ## Roadmap
 
 | Version | Goal |

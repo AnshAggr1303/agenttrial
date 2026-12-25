@@ -43,12 +43,16 @@ results.total_cost_usd
 3. **Interleave** old and new runs (old #0, new #0, old #1, new #1, ...) so slow APIs,
    rate limits or time of day hit both versions equally. This matters for the statistics.
 4. At most `concurrency` runs at once (default 5, must be >= 1), using `asyncio`.
+   - Sync agents run on a pool owned by `run_suite`, with at most `concurrency` threads,
+     shut down when the suite ends.
 5. Each run has a timeout (`run_timeout_s`, default 120). A timed-out run is kept as an
    errored Conversation with `error` starting `TimeoutError`, never dropped.
    - It keeps the tool calls, tokens and cost recorded so far, so the budget counts them.
    - Only the agent's own time counts, not waiting for a thread. A sync agent can't be
      interrupted, so its thread goes on; that must never delay or time out other runs.
      Python can't exit before such a thread ends (see README, Limitations).
+   - A thread stuck after a timeout is replaced, so stuck threads are extra to the
+     `concurrency` limit on threads.
    - An async agent is cancelled and gets 5 seconds to clean up, then the runner moves on.
      Whatever it does after the timeout, the run stays a timeout.
 6. A run that crashes is kept as an errored Conversation (the SDK already does this).
@@ -59,11 +63,14 @@ results.total_cost_usd
    cap (is above it), start no new runs, let running ones finish, and set
    `stopped_reason="budget"`. If no runs were left to start, the suite is complete and
    `stopped_reason` stays `None`. A run without a reported cost counts as 0.
+   Checking the budget takes constant time per run, so large suites stay fast.
 8. If the caller cancels (Ctrl+C), stop starting runs, finish or cancel running ones,
    save what exists, and set `stopped_reason="cancelled"`. Otherwise `stopped_reason=None`.
    `run_suite` cancels the running runs, leaves them out, and **returns** the partial
    results instead of raising `CancelledError`. Agents get the same 5 seconds to clean up.
    Tests that never ran have empty lists.
+   Only cancellation requests that arrive during `run_suite` are cleared; ones the caller
+   already had are kept.
 9. Results are ordered by `run_index` within each test, whatever order runs finished in.
 10. Optional `on_progress(done: int, total: int)` callback after each run. `total` counts both
     versions. If the callback raises, the error type is logged and the suite goes on.
@@ -77,6 +84,8 @@ results.total_cost_usd
       or that only differs in case from its neighbour, gets a safe and unique one.
       Nothing is ever written outside the run directory.
     - A missing or damaged file makes `load_results` raise `ValueError` naming the file.
+      A `results.json` that repeats a run number within a test's `old` or `new` list
+      counts as damaged.
     - `load_results` is imported from `agenttrial.runner`.
 12. No new runtime dependency. Never log conversation contents above DEBUG level.
 
