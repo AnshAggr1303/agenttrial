@@ -12,7 +12,9 @@ from agenttrial.evals.models import CheckResult
 from agenttrial.format import Conversation, ToolCall
 from agenttrial.suite import Expect
 
-_MAX_SHOWN = 80  # characters of one value in a detail
+_MAX_SHOWN = 200  # a value with a longer repr than this is cut
+_WINDOW = 40  # characters shown of a long string; escapes can make each one 10 long
+_MISSING = object()  # one side of a difference has no item here
 
 
 def run_checks(expect: Expect | None, conversation: Conversation) -> list[CheckResult]:
@@ -90,12 +92,88 @@ def check_args(wanted: dict[str, dict[str, Any]], conversation: Conversation) ->
 
 
 def _differing_keys(wanted: dict[str, Any], actual: dict[str, Any]) -> list[str]:
-    return [key for key, value in wanted.items() if key not in actual or actual[key] != value]
+    return [k for k, value in wanted.items() if k not in actual or _differs(actual[k], value)]
+
+
+def _differs(one: Any, other: Any) -> bool:
+    try:
+        return bool(one != other)
+    except Exception:  # hand-built args only: one bad value must not stop all scoring
+        return True
 
 
 def _difference(key: str, expected: Any, actual: dict[str, Any]) -> str:
-    got = f"got {_short(actual[key])}" if key in actual else "but it is missing"
-    return f"{key} expected {_short(expected)}, {got}"
+    if key not in actual:
+        return f"{key} expected {_short(expected)}, but it is missing"
+    try:
+        return f"{key} {_compare(expected, actual[key])}"
+    except Exception:  # hand-built args only, e.g. a dict that can't be read
+        return f"{key} differs, but the values can't be shown"
+
+
+def _compare(expected: Any, got: Any) -> str:
+    """Both values, or for long ones the place where they first differ."""
+    path: list[str] = []
+    for _ in range(1000):  # a value may contain itself
+        if _full(expected) is not None and _full(got) is not None:
+            break
+        step = _step(expected, got)
+        if step is None:
+            break
+        label, expected, got = step
+        path.append(label)
+    where = "".join(path)
+    if len(where) > 80:
+        where = f"...{where[-80:]}"  # the end says most
+    at = f"at {where}: " if where else ""
+
+    left, right, note = _short(expected), _short(got), ""
+    if _full(expected) is None or _full(got) is None:
+        if isinstance(expected, int) and isinstance(got, int):
+            expected, got, note = hex(expected), hex(got), " in hex"  # no digit limit
+        if isinstance(expected, str) and isinstance(got, str):
+            first = _common_prefix(expected, got)
+            start = max(first - _WINDOW // 4, 0)
+            left, right = _window(expected, start), _window(got, start)
+            note += f" (first differ at character {first}; lengths {len(expected)} and {len(got)})"
+    if left == right:  # e.g. NaN, or two objects with the same repr
+        note += " (not equal, though they look the same)"
+    return f"{at}expected {left}, got {right}{note}"
+
+
+def _step(expected: Any, got: Any) -> tuple[str, Any, Any] | None:
+    """The first item in which two dicts, or two lists, differ."""
+    if isinstance(expected, dict) and isinstance(got, dict):
+        for key in (*expected, *(k for k in got if k not in expected)):
+            one, other = expected.get(key, _MISSING), got.get(key, _MISSING)
+            if one is _MISSING or other is _MISSING or _differs(one, other):
+                return f"[{_short(key)}]", one, other
+    for kind in (list, tuple):
+        if isinstance(expected, kind) and isinstance(got, kind):
+            for i in range(max(len(expected), len(got))):
+                one = expected[i] if i < len(expected) else _MISSING
+                other = got[i] if i < len(got) else _MISSING
+                if one is _MISSING or other is _MISSING or _differs(one, other):
+                    return f"[{i}]", one, other
+    return None
+
+
+def _common_prefix(one: str, other: str) -> int:
+    low, high = 0, min(len(one), len(other))
+    while low < high:  # bisect: a loop over the characters of 1 MB is slow
+        middle = (low + high + 1) // 2
+        if one.startswith(other[low:middle], low):
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def _window(text: str, start: int) -> str:
+    end = start + _WINDOW
+    before = "..." if start else ""
+    after = "..." if end < len(text) else ""
+    return f"{before}{text[start:end]!r}{after}"
 
 
 def check_reply_contains(wanted: list[str], conversation: Conversation) -> CheckResult:
@@ -114,8 +192,42 @@ def _result(name: str, problem: str = "") -> CheckResult:
 
 
 def _short(value: Any) -> str:
+    """The whole value if it is of ordinary length, else its start."""
+    if value is _MISSING:
+        return "nothing"
+    full = _full(value)
+    if full is not None:
+        return full
     try:
-        text = reprlib.repr(value)  # doesn't build the whole text of a huge value
-    except Exception:  # e.g. an int with too many digits to print
+        if isinstance(value, str):
+            return _window(value, 0)
+        if isinstance(value, int):
+            return f"{hex(value)[:_WINDOW]}..."
+        return reprlib.repr(value)[:100]  # a few items of each level
+    except Exception:
         return "<unprintable>"
-    return text if len(text) <= _MAX_SHOWN else f"{text[: _MAX_SHOWN - 3]}..."
+
+
+def _full(value: Any) -> str | None:
+    """repr(value) if it is of ordinary length, without building the repr of a huge one."""
+    budget = _MAX_SHOWN
+    todo = [value]
+    try:
+        while todo:
+            item = todo.pop()
+            if isinstance(item, str | bytes):
+                budget -= len(item)
+            elif isinstance(item, int):
+                budget -= item.bit_length() // 4  # no more than its number of digits
+            elif isinstance(item, dict | list | tuple | set | frozenset):
+                budget -= len(item) + 1
+                if budget >= 0:
+                    todo.extend(item)
+                    if isinstance(item, dict):
+                        todo.extend(item.values())
+            if budget < 0:
+                return None
+        text = repr(value)
+    except Exception:  # e.g. a repr that raises
+        return None
+    return text if len(text) <= _MAX_SHOWN else None

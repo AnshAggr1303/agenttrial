@@ -11,7 +11,8 @@ from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
-DEFAULT_RUNS = 10
+# With 10, even 10/10 against 10/10 can't give NO_CHANGE (see ADR-0002).
+DEFAULT_RUNS = 20
 
 # Strict: "4" or true in a file is a mistake, not a number to guess at.
 _Runs = Annotated[int, Field(strict=True, ge=1, le=1000)]

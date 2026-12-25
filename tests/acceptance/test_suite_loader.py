@@ -103,9 +103,9 @@ def test_e2e_load_full_suite(suite_file: Path, path_type: type[str] | type[Path]
     ]
 
 
-def test_e2e_runs_default_to_10(suite_file: Path):
+def test_e2e_runs_default_to_20(suite_file: Path):
     suite_file.write_text("suite: shop\ntests:\n  - {id: a, input: Hi}\n", encoding="utf-8")
-    assert load_suite(suite_file).tests[0].effective_runs == 10
+    assert load_suite(suite_file).tests[0].effective_runs == 20
 
 
 # The example file that ships with the repo
@@ -136,7 +136,7 @@ def test_example_balance_test_matches_spec():
     case = {c.id: c for c in load_suite(ROOT / EXAMPLE).tests}["balance_query"]
     assert case.messages is not None
     assert [(m.role, m.text) for m in case.messages] == [("user", "What's my balance?")]
-    assert case.effective_runs == 10
+    assert case.effective_runs == 20  # from the file's defaults
     assert case.expect is not None
     assert case.expect.tools_in_order == ["get_balance"]
 

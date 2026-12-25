@@ -1,11 +1,11 @@
 # AgentTrial
 
 **Put every agent change on trial.** Run your agent many times on the old and new
-version, and get one verdict per test: **real regression**, **noise**, or **run more**,
-plus how its behavior and cost changed.
+version, and get one verdict per test: **regression**, **improvement**, **no change**,
+**run more** or **insufficient data**, plus how its behavior and cost changed.
 
-> Status: pre-alpha. The common format, test suites, the SDK decorators, the runner and
-> the evaluators are in; the verdict engine is next.
+> Status: pre-alpha. The common format, test suites, the SDK decorators, the runner, the
+> evaluators and the verdict engine are in; the path diff and the CLI are next.
 
 ## Why
 
@@ -15,8 +15,8 @@ regression from luck. AgentTrial can.
 
 ```
 test_refund_duplicate   REGRESSION   19/20 → 11/20   path: skipped check_txn_status   cost +8%
-test_balance_query      NOISE        17/20 → 16/20
-test_refund_happy       PASS         20/20 → 20/20
+test_balance_query      RUN_MORE     17/20 → 16/20   needs about 50 runs
+test_refund_happy       NO_CHANGE    20/20 → 20/20
 → exit 1 (1 regression)
 ```
 *(target output for v0.1)*
@@ -33,6 +33,19 @@ For the built-in `AnthropicJudge`, run `pip install "agenttrial[anthropic]"` and
 
 Judge answers are cached in `.agenttrial/cache`. A custom judge is only cached if it has an
 `identity` string that changes with its model or prompt.
+
+## Verdicts
+
+`decide(results, scores)` compares old and new and gives each test one label:
+
+- `REGRESSION`: the new version passes less often, beyond noise.
+- `IMPROVEMENT`: it passes more often, beyond noise.
+- `NO_CHANGE`: neither, and a drop of more than 20 points is ruled out.
+- `RUN_MORE`: neither, but a drop that big can't be ruled out yet.
+- `INSUFFICIENT_DATA`: a version has fewer than 5 runs that passed or failed.
+
+By default each test runs 20 times per version, and `RUN_MORE` is still common at that size.
+[ADR-0002](docs/adr/0002-verdict-statistics.md) explains the statistics and their limits.
 
 ## Limitations
 

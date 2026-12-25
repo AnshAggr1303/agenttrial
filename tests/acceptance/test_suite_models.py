@@ -208,17 +208,17 @@ def test_rule5_different_tools_allowed():
     assert expect.tools_not_called == ["escalate"]
 
 
-# Rules 3 and 6: effective_runs is the test's runs, then defaults.runs, then 10
+# Rules 3 and 6: effective_runs is the test's runs, then defaults.runs, then 20
 
 
 @pytest.mark.parametrize(
     "test_runs,default_runs,expected",
     [
-        (20, 30, 20),
+        (5, 30, 5),
         (1, 1000, 1),
-        (20, None, 20),
+        (5, None, 5),
         (None, 30, 30),
-        (None, None, 10),
+        (None, None, 20),
     ],
 )
 def test_rule6_effective_runs_in_a_suite(
@@ -231,9 +231,9 @@ def test_rule6_effective_runs_in_a_suite(
     assert suite.tests[0].effective_runs == expected
 
 
-def test_rule6_empty_defaults_fall_back_to_10():
+def test_rule6_empty_defaults_fall_back_to_20():
     suite = TestSuite.model_validate(suite_data(case_data(), defaults={}))
-    assert suite.tests[0].effective_runs == 10
+    assert suite.tests[0].effective_runs == 20
 
 
 def test_rule6_each_test_resolves_its_own_runs():
@@ -251,8 +251,8 @@ def test_rule6_prebuilt_test_cases_use_suite_defaults():
 
 
 def test_rule6_standalone_test_case():
-    assert TestCase.model_validate(case_data(runs=20)).effective_runs == 20
-    assert TestCase.model_validate(case_data()).effective_runs == 10
+    assert TestCase.model_validate(case_data(runs=5)).effective_runs == 5
+    assert TestCase.model_validate(case_data()).effective_runs == 20
 
 
 # Strict style ("What to build"): unknown fields are rejected at every level

@@ -52,7 +52,8 @@ s.new[3].checks
 9. If a test has `judge` but `score_results` got no judge, skip judging and add a
    `CheckResult(name="judge", passed=True, detail="skipped: no judge configured")`.
 10. If the judge raises or returns something unusable, that run gets `status="error"` with
-    `error` starting `"judge: "`. One bad judge call never stops scoring.
+    `error` starting `"judge: "`. If a check failed, the run is still `"fail"`, with the same
+    `error`: a judge outage must not turn failures into errors (spec 006, rule 13). One bad judge call never stops scoring.
 
 ## Rules: judge
 
@@ -82,7 +83,7 @@ These fill gaps in the rules above; they don't change them.
   `ValueError` before any judge call. A `judge` without a `grade` method raises `TypeError`.
   Tests of the suite that have no entry in the results are left out of the report.
 - **Judge calls:** the judge is asked even if a check failed, so its reason is always there.
-  Its errors win over failed checks (rule 10); the checks are kept. `judge_calls` counts
+  If it errors, a failed check still makes the run a fail (rule 10). `judge_calls` counts
   calls that raised too. Cancelling `score_results` raises `CancelledError` as usual.
 - **Judge identity:** an optional `identity: str` attribute of the judge. It must change
   whenever the same input could be graded differently (model, prompt). A judge without one
