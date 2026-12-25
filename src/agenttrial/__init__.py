@@ -9,6 +9,7 @@ from agenttrial.format import (
     ToolCall,
     Turn,
 )
+from agenttrial.runner import RunResults, TestRuns, run_suite
 from agenttrial.suite import Expect, SuiteError, TestCase, TestSuite, load_suite
 
 __version__ = "0.0.1"
@@ -20,8 +21,10 @@ __all__ = [
     "Conversation",
     "Expect",
     "Outcome",
+    "RunResults",
     "SuiteError",
     "TestCase",
+    "TestRuns",
     "TestSuite",
     "TokenUsage",
     "ToolCall",
@@ -30,5 +33,6 @@ __all__ = [
     "agent",
     "load_suite",
     "record_usage",
+    "run_suite",
     "tool",
 ]
