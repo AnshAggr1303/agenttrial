@@ -68,6 +68,38 @@ s.new[3].checks
     `anthropic` package. Never log the key or full transcripts above DEBUG.
 14. At most `concurrency` judge calls at once.
 
+## Details settled before building
+
+These fill gaps in the rules above; they don't change them.
+
+- **Checks:** each rule gives at most one `CheckResult`, named after its `expect` field, in
+  the order of rules 1-5. An empty list or mapping counts as not present; `max_tool_calls: 0`
+  is present. `detail` is `""` when there is nothing to say.
+  - A tool listed twice in `tools_in_order` must be called twice.
+  - `args: {refund: {}}` only asks for at least one call to `refund`.
+  - With no agent turn, `reply_contains` fails.
+- **Input:** results for a test that isn't in the suite, or an invalid `concurrency`, raise
+  `ValueError` before any judge call. A `judge` without a `grade` method raises `TypeError`.
+  Tests of the suite that have no entry in the results are left out of the report.
+- **Judge calls:** the judge is asked even if a check failed, so its reason is always there.
+  Its errors win over failed checks (rule 10); the checks are kept. `judge_calls` counts
+  calls that raised too. Cancelling `score_results` raises `CancelledError` as usual.
+- **Judge identity:** an optional `identity: str` attribute of the judge. It must change
+  whenever the same input could be graded differently (model, prompt). A judge without one
+  is never cached: two differently set up judges would otherwise share their answers.
+- **Cache key:** only the Conversation's own fields are left out: `id`, `run_index`,
+  `cost_usd`, and `started_ms` and `latency_ms` of turns and tool calls. Keys with those
+  names inside a tool's `args` or `result` stay in, and so do `agent_version` and tokens.
+- **Cache use:** identical runs judged at the same time make one call; the others are hits.
+  Errors are never cached. A damaged or unreadable entry is a miss, and a cache that can't
+  be written is logged by error type only: neither stops scoring. An entry holds the
+  `JudgeResult`, never the conversation or the rubric.
+- **`AnthropicJudge`:** a missing package (`ImportError` naming the extra) or key
+  (`ValueError` naming `ANTHROPIC_API_KEY`) is reported when it is created. It calls
+  `anthropic.AsyncAnthropic(...).messages.create(...)`. The conversation is passed as data
+  the model must not take instructions from, without `agent_version`, so that the judge
+  can't favour one. A refusal, a cut-off reply or JSON of another shape raises.
+
 ## Out of scope
 
 Verdicts and statistics (Module 6), path diff (Module 7), the CLI, judge calibration.
