@@ -608,7 +608,9 @@ assert callable(score_results)
 try:
     AnthropicJudge(api_key="sk-test-FAKE")
 except ImportError as exc:
-    assert "agenttrial[anthropic]" in str(exc), exc
+    assert "pip install anthropic" in str(exc), exc
+    # On PyPI, agenttrial is someone else's package.
+    assert "agenttrial[anthropic]" not in str(exc), exc
 else:
     raise AssertionError("no ImportError")
 """)

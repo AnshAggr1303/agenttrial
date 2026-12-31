@@ -18,6 +18,10 @@ into it; the runner, evaluators, verdict engine and path diff only read it.
 - `mode` (`text` | `voice`) exists from day one; voice adds fields later.
 - Unknown fields are rejected, so adapter bugs fail early.
 - `schema_version` lets stored data be migrated when the format changes.
+- `cost_simulated` says that some of `cost_usd` is made up (a simulated agent), so it
+  is not reported as money spent. It was added without a version bump: it is optional
+  and defaults to False, so old files still load. The limit: an older AgentTrial
+  rejects files that have the field, because unknown fields are refused.
 
 ## Alternatives
 - **Store OpenTelemetry spans directly.** Rejected: spans are a timing tree, not
@@ -25,5 +29,6 @@ into it; the runner, evaluators, verdict engine and path diff only read it.
 - **Loose dicts.** Rejected: no validation, bugs show up late in the verdict.
 
 ## Consequences
-Adapters do the conversion work. Changing the format means bumping
-`schema_version` and adding a migration.
+Adapters do the conversion work. A change that stops old files from loading, or that
+changes what a field means, means bumping `schema_version` and adding a migration. A new
+optional field with a default doesn't.

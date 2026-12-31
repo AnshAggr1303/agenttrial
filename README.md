@@ -4,50 +4,109 @@
 version, and get one verdict per test: **regression**, **improvement**, **no change**,
 **run more** or **insufficient data**, plus how its behavior and cost changed.
 
-> Status: pre-alpha. The common format, test suites, the SDK decorators, the runner, the
-> evaluators, the verdict engine and the path diff are in; the CLI is next.
-
-## Try the demo
-
-No API key needed. A support bot gets a shorter prompt, and AgentTrial catches what broke:
-
-```bash
-uv sync
-uv run python examples/payease/run_demo.py
-```
-
-[examples/payease](examples/payease/README.md) shows the output and explains it.
+> Status: pre-alpha. The parts of v0.1 are all in: test suites, the SDK decorators, the
+> runner, the evaluators, the verdict engine, the path diff and the CLI with its CI report.
 
 ## Why
 
 Agents are random. The same agent can pass a test 15 times out of 20 today and
 12 out of 20 tomorrow with nothing changed. A plain pass rate can't tell a real
-regression from luck. AgentTrial can.
+regression from luck. AgentTrial can. A support bot gets a shorter prompt:
 
 ```
-test_refund_duplicate   REGRESSION   19/20 → 11/20   path: skipped check_txn_status   cost +8%
-test_balance_query      RUN_MORE     17/20 → 16/20   needs about 50 runs
-test_refund_happy       NO_CHANGE    20/20 → 20/20
-→ exit 1 (1 regression)
+  test                   verdict     old    new    change (95% CI)     path                      cost
+  refund_failed_payment  REGRESSION  20/20  8/20   -60 pts (-78, -33)  skipped check_txn_status  -44%
+  balance_query          NO_CHANGE   20/20  20/20  0 pts (-16, +16)    same path                 -30%
+  unrecognised_debit     RUN_MORE    18/20  16/20  -10 pts (-33, +13)  same path                 -29%
+
+  1 regression · 1 run more · 1 no change    total cost $0.23 (simulated)
+  judge rubrics were not checked: no judge is configured (--judge)
+  saved to .agenttrial/runs/20261231-112947-v34r
+  exit 1: REGRESSION found
 ```
-*(target output for v0.1)*
+
+This is real output of the [PayEase demo](examples/payease/README.md). Its agent is
+**simulated**: no model is called, and the costs are made up.
+
+## Quickstart
+
+```bash
+pip install "agenttrial @ git+https://github.com/AnshAggr1303/agenttrial"
+agenttrial init      # writes tests.yaml and agenttrial.yaml, never over your files
+```
+
+Install from GitHub: the `agenttrial` package on PyPI is someone else's.
+
+Then write `agent.py` with your old and new agent, both in that one file and each with its own
+`version=` (this one is a stand-in):
+
+```python
+import agenttrial
+
+
+@agenttrial.agent(version="v1")
+async def old(messages):  # a list of {"role": ..., "text": ...}
+    return "Hello! How can I help?"
+
+
+@agenttrial.agent(version="v2")
+async def new(messages):
+    return "Hi there."
+```
+
+Uncomment `old:` and `new:` in `agenttrial.yaml`, describe what good looks like in
+`tests.yaml`, and run:
+
+```bash
+agenttrial run
+```
+
+To try the demo instead, with no API key, clone this repository and run (it exits 1, as above):
+
+```bash
+uv sync
+uv run agenttrial run --config examples/payease/agenttrial.yaml
+```
+
+`--details` says why, and `agenttrial report RUN_DIR` shows a saved run again.
+[docs/ci.md](docs/ci.md) runs it on every pull request, and
+[docs/json-report.md](docs/json-report.md) describes the `--json` report.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | No label in `--fail-on` was found (default: `REGRESSION`) |
+| `1` | A label in `--fail-on` was found |
+| `2` | Usage, config, suite or agent-loading error |
+| `130` | Interrupted |
+
+## Make sure the versions are really different
+
+Agents in one file share the process, also when the file imports them from two folders. If
+both set something in a shared module (`llm.MODEL = ...`) or the same environment variable,
+or each folder has a module of the same name, both versions get the same value: the one set
+last, or the one loaded first. So pass settings with each call, not through module-level
+variables.
+
+`agenttrial run` prints a warning if old and new gave the same replies and called the same
+tools with the same arguments in every run. It only catches this when every run is
+identical, so with a real model, whose replies vary, it can miss it.
 
 ## Scoring
 
-`await score_results(results, suite, judge=...)` marks every run as pass, fail or error,
+`agenttrial run` (in Python: `await score_results(results, suite, judge=...)`) marks every run as pass, fail or error,
 with the reason, using the test's `expect` rules and an optional LLM judge. Without a
-`judge`, only the rules are checked.
+judge, only the rules are checked.
 
-For the built-in `AnthropicJudge`, run `pip install "agenttrial[anthropic]"` and set
-`ANTHROPIC_API_KEY`. You can also pass your own judge: any object with an async
-`grade(rubric, conversation)` method that returns a `JudgeResult`.
+For the built-in Claude judge, run `pip install anthropic`, set `ANTHROPIC_API_KEY` and pass
+`--judge anthropic:claude-haiku-5-5`. From Python you can also pass your own judge: any
+object with an async `grade(rubric, conversation)` method that returns a `JudgeResult`.
 
 Judge answers are cached in `.agenttrial/cache`. A custom judge is only cached if it has an
 `identity` string that changes with its model or prompt.
 
 ## Verdicts
 
-`decide(results, scores)` compares old and new and gives each test one label:
+The verdict (in Python: `decide(results, scores)`) compares old and new and gives each test one label:
 
 - `REGRESSION`: the new version passes less often, beyond noise.
 - `IMPROVEMENT`: it passes more often, beyond noise.
@@ -59,6 +118,21 @@ By default each test runs 20 times per version, and `RUN_MORE` is still common a
 [ADR-0002](docs/adr/0002-verdict-statistics.md) explains the statistics and their limits.
 
 ## Limitations
+
+What the command line doesn't handle yet:
+
+- **One file only:** old and new must be in one file. Two files, also of one folder, exit
+  with 2, and comparing two checkouts (`old/agent.py`, `new/agent.py`) isn't supported yet
+  ([#24](https://github.com/AnshAggr1303/agenttrial/issues/24)).
+- **Versions in two files or folders** of one project: write one file that imports both, say
+  `from bots.v1.agent import old` and `from bots.v2.agent import new`, and compare those two.
+  Let each import its own modules by full or relative name (`from .prompts import ...`),
+  or both may get the same one.
+- **Ctrl+C with an async agent that blocks the event loop**, e.g. with `time.sleep`: the first
+  one waits until the runs already queued have had their turn. A second one ends the process
+  at once.
+- **A timed-out agent** that ignores cancellation or blocks a thread can keep the process from
+  exiting after a normal run.
 
 What the `@agenttrial.agent` and `@agenttrial.tool` decorators don't handle yet:
 

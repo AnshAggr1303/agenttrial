@@ -16,8 +16,8 @@ class SuiteError(Exception):
     """A tests.yaml file that can't be loaded. The message is meant for the user."""
 
 
-def load_suite(path: str | Path) -> TestSuite:
-    """Load and validate a test suite file. Every failure raises SuiteError."""
+def read_yaml(path: str | Path) -> tuple[str, Any]:
+    """The file's name for messages, and its content, read strictly. Raises SuiteError."""
     # A path with a null byte or a lone surrogate can't be printed as it is.
     name = str(path) if str(path).isprintable() else repr(str(path))
     try:
@@ -29,7 +29,12 @@ def load_suite(path: str | Path) -> TestSuite:
     except ValueError as exc:  # the OS was never asked: the path itself is impossible
         raise SuiteError(f"{name}: cannot read file: {exc}") from exc
 
-    data = _parse(name, text)
+    return name, _parse(name, text)
+
+
+def load_suite(path: str | Path) -> TestSuite:
+    """Load and validate a test suite file. Every failure raises SuiteError."""
+    name, data = read_yaml(path)
     if data is None:
         raise SuiteError(f"{name}: file is empty")
     if not isinstance(data, dict):

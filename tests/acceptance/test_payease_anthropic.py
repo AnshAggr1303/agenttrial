@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import sys
+import traceback
 from collections.abc import Callable, Iterator
 from importlib.machinery import ModuleSpec
 from pathlib import Path
@@ -188,6 +189,28 @@ def test_missing_key_fails_on_import(
         load("agent")
 
 
+@pytest.mark.parametrize(
+    ("key", "parts"),
+    [
+        ("sk-ant-FIRST\nSECOND-123", ["FIRST", "SECOND"]),
+        ("sk-ant-FIRST\r\nSECOND-123", ["FIRST", "SECOND"]),
+        ("sk-ant-FIRST\u00e9SECOND-123", ["FIRST", "SECOND"]),
+        ("\u201csk-ant-FIRST\u201d", ["FIRST"]),  # quotes copied from a document
+    ],
+    ids=["newline", "CRLF", "not ASCII", "curly quotes"],
+)
+def test_odd_key_is_refused_without_quoting_it(
+    key: str, parts: list[str], load: Load, monkeypatch: pytest.MonkeyPatch
+):
+    # The HTTP library would refuse it too, but with the key in its message.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY") as caught:
+        load("agent")
+    shown = "".join(traceback.format_exception(caught.value))
+    for part in parts:
+        assert part not in shown
+
+
 # The request
 
 
@@ -282,6 +305,29 @@ async def test_model_that_never_finishes_is_stopped(load: Load, sdk: FakeSDK):
     # Whether this run counts as a crash or gets an apology is left open.
     await run(load("agent").v1)
     assert 1 < len(sdk.requests) <= limit
+
+
+@pytest.mark.parametrize(
+    "content",
+    [[text("I will refund you, unl")], [use("call-1", "refund", txn_id="TXN889", amount=1500)], []],
+    ids=["reply", "tool call", "nothing"],
+)
+async def test_reply_cut_off_at_the_token_limit_is_a_crash(
+    content: list[Part], load: Load, sdk: FakeSDK
+):
+    cut_off = message(*content)
+    cut_off.stop_reason = "max_tokens"
+    sdk.answers = iter([cut_off])
+    conv = await run(load("agent").v1)
+    assert conv.errored
+    # Half an answer is neither shown nor acted on.
+    assert conv.turns[-1].text == ""
+    assert conv.tool_path == []
+    assert conv.total_tokens == 15  # they were paid for
+
+
+async def test_usage_is_not_marked_as_simulated(load: Load):
+    assert (await run_ok(load("agent").v1)).cost_simulated is False
 
 
 @pytest.mark.parametrize(

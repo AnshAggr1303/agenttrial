@@ -20,10 +20,15 @@ classifiers = [
 dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
+    "rich>=13.8",
+    "typer>=0.16",
 ]
 
 [project.optional-dependencies]
 anthropic = ["anthropic>=0.40"]
+
+[project.scripts]
+agenttrial = "agenttrial.cli:app"
 
 [project.urls]
 Homepage = "https://github.com/AnshAggr1303/agenttrial"

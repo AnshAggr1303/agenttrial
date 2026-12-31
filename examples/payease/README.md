@@ -10,6 +10,15 @@ From the root of the repository, with no API key:
 
 ```bash
 uv sync
+uv run agenttrial run --config examples/payease/agenttrial.yaml
+```
+
+It prints a verdict table and ends with exit code 1, because it finds a regression. Add
+`--details` to see why.
+
+The same with the Python API:
+
+```bash
 uv run python examples/payease/run_demo.py
 ```
 
@@ -54,11 +63,12 @@ The same bot with Claude as its brain, following `prompts/v1.md` and `prompts/v2
 ```bash
 uv sync --extra anthropic
 export ANTHROPIC_API_KEY=...
-PAYEASE_BRAIN=anthropic uv run python examples/payease/run_demo.py
+PAYEASE_BRAIN=anthropic uv run agenttrial run --config examples/payease/agenttrial.yaml
 ```
 
 - It makes 120 conversations, several requests each, and **costs money**.
-- It checks only the `expect` rules of `tests.yaml`. No LLM judge is used.
+- It checks only the `expect` rules of `tests.yaml`. To also use the LLM judge, add
+  `--judge anthropic:claude-haiku-5-5`, which costs more.
 - The verdicts can be different from the ones above, and from one time to the next.
 - The cost column says `n/a`: only tokens are recorded, as the demo has no price list.
 
@@ -68,4 +78,5 @@ PAYEASE_BRAIN=anthropic uv run python examples/payease/run_demo.py
 - `brains.py`: the simulated brain and the Claude one.
 - `agent.py`: the two versions, as `@agenttrial.agent`.
 - `tests.yaml`: what "good" looks like.
-- `run_demo.py`: runs, scores, decides and prints. The CLI will replace it.
+- `agenttrial.yaml`: the settings of `agenttrial run`.
+- `run_demo.py`: the same with the Python API: runs, scores, decides and prints.
