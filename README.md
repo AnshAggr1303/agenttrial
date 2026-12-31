@@ -31,11 +31,12 @@ This is real output of the [PayEase demo](examples/payease/README.md). Its agent
 ## Quickstart
 
 ```bash
-pip install "agenttrial @ git+https://github.com/AnshAggr1303/agenttrial"
+pip install "agenttrial-ai @ git+https://github.com/AnshAggr1303/agenttrial"
 agenttrial init      # writes tests.yaml and agenttrial.yaml, never over your files
 ```
 
-Install from GitHub: the `agenttrial` package on PyPI is someone else's.
+AgentTrial isn't on PyPI yet, so install it from GitHub as above. The package called
+`agenttrial` there is someone else's. You still `import agenttrial` and run `agenttrial`.
 
 Then write `agent.py` with your old and new agent, both in that one file and each with its own
 `version=` (this one is a stand-in):
@@ -74,10 +75,14 @@ uv run agenttrial run --config examples/payease/agenttrial.yaml
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | No label in `--fail-on` was found (default: `REGRESSION`) |
+| `0` | No label in `--fail-on` was found (default: `REGRESSION`, `INSUFFICIENT_DATA`) |
 | `1` | A label in `--fail-on` was found |
 | `2` | Usage, config, suite or agent-loading error |
 | `130` | Interrupted |
+
+Because `INSUFFICIENT_DATA` is in the default, a new version that always crashes fails. So do
+fewer than 5 valid runs per version: with `--runs` below 5 the command always exits 1, unless
+`--fail-on` says otherwise.
 
 ## Make sure the versions are really different
 

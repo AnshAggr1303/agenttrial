@@ -1,5 +1,5 @@
 [project]
-name = "agenttrial"
+name = "agenttrial-ai"
 version = "0.0.1"
 description = "Put every agent change on trial: real regression, noise, or run more."
 readme = "README.md"
@@ -18,8 +18,8 @@ classifiers = [
     "Topic :: Software Development :: Testing",
 ]
 dependencies = [
-    "pydantic>=2.7",
-    "pyyaml>=6.0",
+    "pydantic>=2.9",
+    "pyyaml>=6.0.1",
     "rich>=13.8",
     "typer>=0.16",
 ]
@@ -43,9 +43,9 @@ packages = ["src/agenttrial"]
 
 [dependency-groups]
 dev = [
-    "pytest>=8",
-    "pytest-asyncio>=0.23",
-    "ruff>=0.6",
+    "pytest>=8.2",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.13",
     "pyright>=1.1.380",
     "pre-commit>=3.7",
     "types-pyyaml>=6.0.12.20261226",

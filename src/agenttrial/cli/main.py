@@ -125,7 +125,10 @@ def run(
     judge: Annotated[str | None, typer.Option(help="anthropic:<model>")] = None,
     confidence: Annotated[float | None, typer.Option(help="Default: 0.95")] = None,
     margin: Annotated[float | None, typer.Option(help="Smallest drop that matters.")] = None,
-    fail_on: Annotated[list[str] | None, typer.Option(help="Label that fails, repeatable.")] = None,
+    fail_on: Annotated[
+        list[str] | None,
+        typer.Option(help="Label that fails, repeatable. Default: REGRESSION, INSUFFICIENT_DATA."),
+    ] = None,
     out_dir: Annotated[str | None, typer.Option(help="Where runs are saved.")] = None,
     json_to: Json = None,
     details: Details = False,

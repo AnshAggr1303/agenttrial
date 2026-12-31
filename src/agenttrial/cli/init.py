@@ -37,7 +37,7 @@ suite: tests.yaml
 # judge: anthropic:claude-haiku-5-5
 # confidence: 0.95
 # margin: 0.2
-# fail_on: [REGRESSION]      # also: IMPROVEMENT, NO_CHANGE, RUN_MORE, INSUFFICIENT_DATA
+# fail_on: [REGRESSION, INSUFFICIENT_DATA]      # also: IMPROVEMENT, NO_CHANGE, RUN_MORE
 """
 
 

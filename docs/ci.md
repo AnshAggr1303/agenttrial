@@ -7,7 +7,8 @@ This GitHub Actions workflow runs on a pull request and compares two agents of y
 ## Both versions in one file
 
 Old and new must be two agents in one file. They share their code and differ only in what you
-are trying out, here the prompt file. This is `agent.py`, with the prompts in `prompts/v1.md` and `prompts/v2.md`:
+are trying out, here the prompt file. This is `agent.py`, with the prompts in `prompts/v1.md`
+and `prompts/v2.md`:
 
 ```python
 from pathlib import Path
@@ -94,13 +95,12 @@ jobs:
         with:
           python-version: "3.12"
       # Also install what your agent imports.
-      - run: pip install "agenttrial @ git+https://github.com/AnshAggr1303/agenttrial" anthropic
+      - run: pip install "agenttrial-ai @ git+https://github.com/AnshAggr1303/agenttrial" anthropic
       - run: >
           agenttrial run
           --old agent.py:old --new agent.py:new
           --judge anthropic:claude-haiku-5-5
           --max-cost 2
-          --fail-on REGRESSION --fail-on INSUFFICIENT_DATA
           --json report.json
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -125,10 +125,13 @@ could silently share code. Follow
 | `2` | Usage, config, suite or agent-loading error, or AgentTrial itself failed |
 | `130` | Interrupted |
 
-`--fail-on` is repeatable and replaces the default, which is `REGRESSION` alone.
+`--fail-on` is repeatable and replaces the default, which is `REGRESSION` and
+`INSUFFICIENT_DATA`.
 
-- **Why `INSUFFICIENT_DATA` is listed above:** if nearly every run crashes, say the key is
-  wrong, there is nothing to compare. By default that exits 0 and the check turns green.
+- **Why `INSUFFICIENT_DATA` fails by default:** if nearly every run crashes, say the key is
+  wrong or the new version always fails, there is nothing to compare, and the check must not
+  turn green. Fewer than 5 valid runs per version are too little, so with `--runs` below 5 the
+  command always exits 1, unless `--fail-on` says otherwise.
 - **Why `RUN_MORE` doesn't fail by default:** it is not a finding, only too little data to
   rule a drop out, and it is common. Two identical versions that pass 80% of the time get it
   in 62% of cases at 20 runs ([ADR-0002](adr/0002-verdict-statistics.md)). If it matters,
@@ -165,5 +168,5 @@ The command above installs the latest `main`. To get the same AgentTrial every t
 a commit:
 
 ```bash
-pip install "agenttrial @ git+https://github.com/AnshAggr1303/agenttrial@<commit-sha>"
+pip install "agenttrial-ai @ git+https://github.com/AnshAggr1303/agenttrial@<commit-sha>"
 ```

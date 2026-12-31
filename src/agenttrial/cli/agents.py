@@ -4,9 +4,10 @@ Both must be in one file. Python keeps one module per name in a process, so a se
 could get the first one's `prompts`, and we would silently compare a version with itself.
 Until each version runs in a process of its own (#24), two files are refused.
 
-Checked: both references lead to one file (symlinks resolved), looked up before anything
-is executed and verified after loading. A module that only a custom import finder knows
-can't be looked up, so it is checked after. That file is loaded once, as plain Python.
+Checked: both references lead to one file in one directory (symlinks resolved; a hard link in
+another directory would import other modules), looked up before anything is executed and
+verified after loading. A module that only a custom import finder knows can't be looked up,
+so it is checked after. That file is loaded once, as plain Python.
 At the end os.environ, sys.path and the current directory are as before.
 
 Not checked: what that one file does. Its two agents share the process, so a module-level
@@ -71,7 +72,7 @@ def loaded_agents(
 def _load_one(old: _Reference, new: _Reference) -> ModuleType:
     """The module that holds both agents. Two files are refused."""
     if old.file and new.file:
-        if not _same(old.file, new.file):  # nothing has been executed yet
+        if not _same_file(old.file, new.file):  # nothing has been executed yet
             raise _two_files(old.file, new.file)
         return _load(old)
     if not old.file and not new.file and not _same(old.directory, new.directory):
@@ -87,7 +88,7 @@ def _load_one(old: _Reference, new: _Reference) -> ModuleType:
     if second.file:
         if source is None:
             raise CliError(_ONE_FILE)
-        if not _same(source, second.file):
+        if not _same_file(source, second.file):
             raise _two_files(Path(os.path.realpath(source)), second.file)
     elif second.module != first.module and _load(second) is not module:
         raise CliError(_ONE_FILE)
@@ -110,6 +111,12 @@ def _same(a: Path | str, b: Path | str) -> bool:
         return os.path.samefile(a, b)
     except OSError:
         return os.path.realpath(a) == os.path.realpath(b)
+
+
+def _same_file(a: Path | str, b: Path | str) -> bool:
+    """One file, in one directory. A hard link elsewhere would import other modules."""
+    a, b = Path(os.path.realpath(a)), Path(os.path.realpath(b))
+    return _same(a, b) and _same(a.parent, b.parent)
 
 
 def _set_environ(values: Mapping[str, str]) -> None:
@@ -170,7 +177,7 @@ def _load(reference: _Reference) -> ModuleType:
     finally:
         remember_keys()  # also for the message if it failed
     source = getattr(loaded, "__file__", None)
-    if file is not None and (source is None or not _same(source, file)):
+    if file is not None and (source is None or not _same_file(source, file)):
         raise CliError(f"{text}: imported {source}, not {file}. Another module has this name.")
     return loaded
 
