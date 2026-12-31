@@ -96,11 +96,11 @@ running in one process.
 ## What the two versions share
 
 Both versions still share the installed packages, `PYTHONPATH`, files read by absolute path,
-databases, temporary files and network services with their caches. A relative entry in
-`PYTHONPATH`, say `src`, starts at each version's own directory, so it can name two different
-folders.
+databases, temporary files and network services with their caches. So changed dependencies
+are not compared: if the pull request changes them, both versions get the ones you install.
 
-Changed dependencies are not compared: if the pull request changes them, both versions get the ones you install.
+A relative entry in `PYTHONPATH`, say `src`, starts at each version's own directory, so it can
+name two different folders.
 
 With two project roots, the command refuses a version that would use the other's code. It
 exits with 2 before any run if:
