@@ -11,6 +11,7 @@ import asyncio
 import importlib
 import os
 import re
+import runpy
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -271,6 +272,37 @@ async def test_rule3_script_prints_the_verdicts_without_network(load: Load, tmp_
         assert verdict.cost_change is not None
         percentages = [float(number) / 100 for number in re.findall(r"(\d+(?:\.\d+)?) ?%", line)]
         assert pytest.approx(abs(verdict.cost_change), abs=0.0051) in percentages
+
+
+@pytest.mark.parametrize("swapped", [False, True], ids=["cheaper", "dearer"])
+def test_script_prints_the_sign_of_the_cost_change(
+    swapped: bool,
+    load: Load,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    agent = load("agent")
+    if swapped:
+        v1, v2 = agent.v1, agent.v2
+        monkeypatch.setattr(agent, "v1", v2)
+        monkeypatch.setattr(agent, "v2", v1)
+    monkeypatch.chdir(tmp_path)
+    runpy.run_path(str(DEMO / "run_demo.py"), run_name="__main__")
+    lines = capsys.readouterr().out.splitlines()
+    for test_id, change in ((FAILED_PAYMENT, "-44%"), (BALANCE, "-30%"), (DEBIT, "-29%")):
+        [line] = [line for line in lines if test_id in line]
+        [shown] = re.findall(r"\S*%", line)
+        if swapped:
+            assert re.fullmatch(r"\+\d+%", shown)
+        else:
+            assert shown == change
+
+
+async def test_simulated_brain_marks_its_costs(load: Load, tmp_path: Path):
+    results = await run_demo_suite(load("agent"), tmp_path / "runs")
+    runs = [run for test in results.tests.values() for run in (*test.old, *test.new)]
+    assert {run.cost_simulated for run in runs} == {True}
 
 
 # Rule 5: it behaves like a payments support bot

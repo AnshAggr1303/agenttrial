@@ -1,0 +1,112 @@
+"""Acceptance tests for spec 008: `init`, `--version`, packaging and the documentation."""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from test_cli_run import DEMO, ROOT, Cli, isolated, plain, row
+
+import agenttrial
+
+STARTERS = ("tests.yaml", "agenttrial.yaml")
+
+
+@pytest.fixture
+def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Cli]:
+    yield from isolated(tmp_path, monkeypatch)
+
+
+# init
+
+
+def test_init_writes_files_that_work(cli: Cli):
+    (cli.cwd / "tests.yaml").unlink()
+    done = cli("init", code=0)
+    for name in STARTERS:
+        assert name in done.out + done.err
+    suite = agenttrial.load_suite("tests.yaml")
+    done = cli.run("--runs", 1)
+    assert done.code in (0, 1), done
+    assert cli.calls() == 2 * len(suite.tests)
+
+
+@pytest.mark.parametrize("existing", [STARTERS[:1], STARTERS[1:], STARTERS])
+def test_init_never_overwrites(existing: tuple[str, ...], cli: Cli):
+    (cli.cwd / "tests.yaml").unlink()
+    for name in existing:
+        cli.write(name, "# mine\n")
+    done = cli("init", code=0)
+    for name in STARTERS:
+        text = (cli.cwd / name).read_text(encoding="utf-8")
+        assert (text == "# mine\n") == (name in existing)
+        assert text.strip()
+    for name in existing:
+        assert name in done.out + done.err
+
+
+# The program
+
+
+def test_version(cli: Cli):
+    assert agenttrial.__version__ in cli("--version", code=0).out
+
+
+def test_help_names_the_commands(cli: Cli):
+    # Typer colors its help on GitHub Actions.
+    out = plain(cli("--help", code=0).out)
+    for command in ("run", "report", "init"):
+        assert re.search(rf"\b{command}\b", out)
+
+
+def test_package_installs_the_program():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["scripts"] == {"agenttrial": "agenttrial.cli:app"}
+    names = {re.split(r"[^\w-]", needed)[0] for needed in project["dependencies"]}
+    assert names == {"pydantic", "pyyaml", "typer", "rich"}
+
+
+# The documentation
+
+
+def test_ci_workflow():
+    text = (ROOT / "docs" / "ci.md").read_text(encoding="utf-8")
+    blocks = re.findall(r"^```ya?ml\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
+    workflows: list[dict[Any, Any]] = [
+        data for data in map(yaml.safe_load, blocks) if isinstance(data, dict) and "jobs" in data
+    ]
+    assert workflows
+    for workflow in workflows:
+        triggers = workflow.get("on", workflow.get(True))  # YAML 1.1 reads `on` as true
+        assert triggers == "pull_request" or "pull_request" in list(triggers or [])
+        # It would run a stranger's code with the repository's secrets.
+        assert "pull_request_target" not in str(workflow)
+        steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
+        assert any("agenttrial run" in step.get("run", "") for step in steps)
+
+
+def test_readme_shows_real_output(cli: Cli):
+    done = cli("run", "--config", DEMO / "agenttrial.yaml", "--out-dir", "runs", code=1)
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    for test in agenttrial.load_suite(DEMO / "tests.yaml").tests:
+        assert row(done.out, test.id) in lines
+    assert "agenttrial run" in text
+
+
+def test_docs_do_not_install_someone_elses_package():
+    # `agenttrial` on PyPI is not this project.
+    readme = ROOT / "README.md"
+    files = [readme, DEMO / "README.md", *(ROOT / "docs").glob("*.md")]
+    from_pypi = re.compile(
+        r"(?:pip3? install|pipx (?:install|run)|uv add|uvx|uv tool (?:install|run))"
+        r"(?:\s+-\S+)*\s+[\"']?agenttrial(?!(?:\[[^\]]*\])?\s*@)\b.*"
+    )
+    found = {file.name: from_pypi.findall(file.read_text(encoding="utf-8")) for file in files}
+    assert not any(found.values()), found
+    assert "git+https://github.com/AnshAggr1303/agenttrial" in readme.read_text(encoding="utf-8")
