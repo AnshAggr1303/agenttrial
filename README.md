@@ -37,7 +37,8 @@ agenttrial init      # writes tests.yaml and agenttrial.yaml, never over your fi
 
 Install from GitHub: the `agenttrial` package on PyPI is someone else's.
 
-Then write `agent.py` with your old and new agent (this one is a stand-in):
+Then write `agent.py` with your old and new agent, both in one project and each with its own
+`version=` (this one is a stand-in):
 
 ```python
 import agenttrial
@@ -108,17 +109,18 @@ By default each test runs 20 times per version, and `RUN_MORE` is still common a
 
 What the command line doesn't handle yet:
 
-- **Comparing two checkouts** (`old/agent.py`, `new/agent.py`): each side gets its own project
-  modules, also through `sys.path` changes made while `agent.py` loads. Imports made during a
-  run can fail, or trigger a warning if the function changes `sys.path` itself. If both load
-  one file of a checkout, say through `PYTHONPATH`, the command refuses to run. Installed
-  packages are shared. Old and new also need different `version=` strings.
-- **Environment variables** (say from `load_dotenv()`): each `agent.py` loads with those the
-  command started with, but the runs share one environment with the changes of both, and warn
-  if these differ. An installed package that sets one on import does so only for the version
-  loaded first.
-- **A third copy of your project** in `PYTHONPATH`, outside both checkouts, can be used by both
-  versions without a warning.
+- **Comparing two checkouts** (`old/agent.py`, `new/agent.py`) isn't supported yet
+  ([#24](https://github.com/AnshAggr1303/agenttrial/issues/24)). Old and new must be in one
+  file, or in two files of one folder.
+- **Versions in two folders** of one project: write one file that imports both, say
+  `from bots.v1.agent import old` and `from bots.v2.agent import new`, and compare those two.
+  Let each import its own modules by full or relative name (`from .prompts import ...`),
+  or both may get the same one.
+- **Two files** may not change environment variables while they load (say with
+  `load_dotenv()`): export them before the command, or put both agents in one file. They also
+  have to add the same project folders to `sys.path` and leave the same current directory,
+  else the command exits with 2. These checks don't see everything, e.g. a path that is added
+  and removed again ([agents.py](src/agenttrial/cli/agents.py) lists the gaps).
 - **Ctrl+C with an async agent that blocks the event loop**, e.g. with `time.sleep`: the first
   one waits until the runs already queued have had their turn. A second one ends the process
   at once.

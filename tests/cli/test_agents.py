@@ -1,28 +1,37 @@
-"""Module isolation between two checkouts, beyond what the acceptance tests cover."""
+"""Loading the two agents, beyond what the acceptance tests cover."""
 
 import os
 import sys
 from collections.abc import Iterator
+from importlib.machinery import ModuleSpec
+from importlib.util import spec_from_file_location
 from pathlib import Path
 
 import pytest
 
 from agenttrial.cli.agents import loaded_agents
-from agenttrial.cli.text import forgetting_keys, redact
+from agenttrial.cli.text import CliError, forgetting_keys, redact
 
 AGENT = """\
+import os
+import sys
+from pathlib import Path
+
 import agenttrial
-{imports}
+
+HERE = Path(__file__).parent
+{setup}
 
 @agenttrial.agent(version={name!r})
 async def bot(messages):
-    return ANSWER
+    return "hi"
 """
 
 
 @pytest.fixture(autouse=True)
-def restored(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def restored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    monkeypatch.chdir(tmp_path)
     path, modules = list(sys.path), set(sys.modules)
     yield
     sys.path[:] = path
@@ -30,62 +39,75 @@ def restored(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         del sys.modules[name]
 
 
-def checkout(root: Path, name: str, imports: str, files: dict[str, str]) -> str:
-    directory = root / name
-    for file, text in {**files, "agent.py": AGENT.format(imports=imports, name=name)}.items():
-        (directory / file).parent.mkdir(parents=True, exist_ok=True)
-        (directory / file).write_text(text.replace("NAME", name))
-    return f"{directory / 'agent.py'}:bot"
+def write(file: str, setup: str = "") -> str:
+    path = Path(file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(AGENT.format(setup=setup, name=file))
+    return f"{file}:bot"
 
 
-def load(tmp_path: Path, imports: str, files: dict[str, str]) -> list[str]:
-    old, new = (checkout(tmp_path, name, imports, files) for name in ("base", "head"))
-    with loaded_agents(old, new, old_base=tmp_path, new_base=tmp_path) as found:
-        agents = found.old, found.new
-        return [agent.__wrapped__.__globals__["ANSWER"] for agent in agents]  # type: ignore[attr-defined]
+def refusal(old: str, new: str) -> str:
+    loading = loaded_agents(old, new, old_base=Path.cwd(), new_base=Path.cwd())
+    with pytest.raises(CliError) as error, loading:
+        pass
+    return str(error.value)
 
 
-def test_package_without_init(tmp_path: Path):
-    files = {"parts/answer.py": "ANSWER = 'NAME'"}
-    assert load(tmp_path, "from parts.answer import ANSWER", files) == ["base", "head"]
-
-
-def test_sys_path_set_by_the_agent_does_not_leak(tmp_path: Path):
-    imports = (
-        "import sys\nfrom pathlib import Path\n"
-        "sys.path.insert(0, str(Path(__file__).parent / 'src'))\nfrom lib import ANSWER"
-    )
-    assert load(tmp_path, imports, {"src/lib.py": "ANSWER = 'NAME'"}) == ["base", "head"]
-    assert not [entry for entry in sys.path if entry.startswith(str(tmp_path.resolve()))]
-
-
-def test_installed_packages_inside_a_checkout_are_left_alone(tmp_path: Path):
-    site = tmp_path / "base" / ".venv" / "site-packages"
-    site.mkdir(parents=True)
-    (site / "installed_thing.py").write_text("ANSWER = 'installed'")
-    sys.path.append(str(site))
-    imports = "from installed_thing import ANSWER"
-    assert load(tmp_path, imports, {}) == ["installed", "installed"]
-    assert "installed_thing" in sys.modules
-    assert str(site) in sys.path
-
-
-def test_file_named_like_a_standard_module(tmp_path: Path):
-    (tmp_path / "json.py").write_text(AGENT.format(imports="ANSWER = 1", name="one"))
-    reference = f"{tmp_path / 'json.py'}:bot"
-    with loaded_agents(reference, reference, old_base=tmp_path, new_base=tmp_path) as found:
-        assert found.old is found.new
+def test_file_named_like_a_standard_module():
+    reference = write("json.py")
+    with loaded_agents(reference, reference, old_base=Path.cwd(), new_base=Path.cwd()) as agents:
+        assert agents[0] is agents[1]
     import json
 
     assert not hasattr(json, "bot")
 
 
-def test_key_set_during_the_runs_stays_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_key_set_during_the_runs_stays_hidden(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("ATX_API_KEY", raising=False)
-    old, new = (checkout(tmp_path, name, "ANSWER = 'x'", {}) for name in ("base", "head"))
+    old, new = write("old.py"), write("new.py")
     # An error from the runs is only printed once the environment has been restored.
     with forgetting_keys():
-        with loaded_agents(old, new, old_base=tmp_path, new_base=tmp_path):
+        with loaded_agents(old, new, old_base=Path.cwd(), new_base=Path.cwd()):
             os.environ["ATX_API_KEY"] = "value-123456"
         assert "ATX_API_KEY" not in os.environ
         assert redact("got value-123456") == "got [redacted]"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # Which module wins depends on the order.
+        ("sys.path[:0] = ['a', 'b']", "sys.path[:0] = ['b', 'a']"),
+        # A second copy in front counts, though the entry was there already.
+        ("sys.path.insert(0, str(HERE / 'a'))", "sys.path.insert(0, str(HERE / 'b'))"),
+    ],
+    ids=["order", "already on the path"],
+)
+def test_different_paths_are_refused(old: str, new: str):
+    sys.path.extend(str(Path.cwd() / name) for name in ("a", "b"))
+    assert "#24" in refusal(write("old.py", old), write("new.py", new))
+
+
+def test_module_that_is_not_the_expected_file():
+    write("elsewhere/atx_bot.py")
+    sys.path.append("elsewhere")
+    __import__("atx_bot")  # loaded before the command, and then shadowed
+    write("atx_bot.py")
+    assert "Another module has this name" in refusal("atx_bot:bot", "atx_bot:bot")
+
+
+def test_module_that_only_a_finder_knows_is_checked_after_loading():
+    write("elsewhere/real.py")
+
+    class Finder:
+        def find_spec(self, name: str, path: object, target: object = None) -> ModuleSpec | None:
+            if name != "atx_hidden":
+                return None
+            return spec_from_file_location(name, Path("elsewhere/real.py").resolve())
+
+    finder = Finder()
+    sys.meta_path.append(finder)
+    try:
+        assert "#24" in refusal(write("old.py"), "atx_hidden:bot")
+    finally:
+        sys.meta_path.remove(finder)

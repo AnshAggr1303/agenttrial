@@ -1,9 +1,57 @@
 # AgentTrial in CI
 
-This GitHub Actions workflow runs on a pull request and compares the agent on the base branch
-with the agent in the pull request. It assumes `agent.py` (with an agent named `bot`),
-`tests.yaml` and `prompts/` at the root of your repository. Save it as
-`.github/workflows/agenttrial.yml` and change the paths to yours.
+This GitHub Actions workflow runs on a pull request and compares two agents of your project:
+`old`, what you have now, and `new`, the change you propose. It assumes `agent.py`,
+`tests.yaml` and `prompts/` at the root of your repository.
+
+## Both versions in one project
+
+The two agents share their code and differ only in what you are trying out, here the prompt
+file. This is `agent.py`, with the prompts in `prompts/v1.md` and `prompts/v2.md`:
+
+```python
+from pathlib import Path
+
+import agenttrial
+from anthropic import AsyncAnthropic
+
+PROMPTS = Path(__file__).parent / "prompts"
+MODEL = "claude-haiku-5-5"
+
+
+async def reply(messages, prompt, model):
+    response = await AsyncAnthropic().messages.create(  # reads ANTHROPIC_API_KEY
+        model=model,
+        max_tokens=1024,
+        system=(PROMPTS / prompt).read_text(encoding="utf-8"),
+        messages=[{"role": "user", "content": messages[-1]["text"]}],
+    )
+    return "".join(block.text for block in response.content if block.type == "text")
+
+
+@agenttrial.agent(version="v1")
+async def old(messages):
+    return await reply(messages, "v1.md", MODEL)
+
+
+@agenttrial.agent(version="v2")
+async def new(messages):
+    return await reply(messages, "v2.md", MODEL)
+```
+
+To try another model, give `new` another model instead of another prompt. The two `version=`
+strings must differ, or the command stops with exit code 2 before any run.
+
+A pull request adds the candidate as `new` next to the current `old`: add `prompts/v2.md` and
+point `new` at it. After merging, `new` becomes `old`: the next pull request points `old` at
+`v2.md` with `version="v2"`, and adds a `v3` as `new`.
+
+This only catches differences between the two objects. A change in code they share, such as
+`reply` above, affects both versions alike and is not seen.
+
+## The workflow
+
+Save it as `.github/workflows/agenttrial.yml` and change the paths to yours.
 
 ```yaml
 name: AgentTrial
@@ -24,22 +72,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: old
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          path: new # the pull request, merged into the base branch
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      # Also install what your agent imports, but not your agent itself.
+      # Also install what your agent imports.
       - run: pip install "agenttrial @ git+https://github.com/AnshAggr1303/agenttrial" anthropic
       - run: >
           agenttrial run
-          --old old/agent.py:bot --new new/agent.py:bot
-          --suite new/tests.yaml
+          --old agent.py:old --new agent.py:new
           --judge anthropic:claude-haiku-5-5
           --max-cost 2
           --fail-on REGRESSION --fail-on INSUFFICIENT_DATA
@@ -53,40 +94,10 @@ jobs:
           path: report.json
 ```
 
-The settings are all flags here, because the command runs above the two checkouts and so
-finds no `agenttrial.yaml`. To use the one in the pull request, pass `--config new/agenttrial.yaml`.
-
-## Give each version its own name
-
-The two agents need different `version=` strings:
-
-```python
-@agenttrial.agent(version="v2")  # was "v1" on the base branch
-async def bot(messages): ...
-```
-
-A pull request that changes the agent, also only a prompt, has to change the string. With
-equal versions the command stops with exit code 2 before any run.
-
-## Two checkouts, one environment
-
-`old/` and `new/` each import their own project modules, also those they find through
-`sys.path` changes made while `agent.py` loads. Imports made during a run, inside a function,
-can fail. If the function changes `sys.path` itself they may work, and you get a warning:
-both versions may then have used the same code. If both load one file of a checkout, say
-because `PYTHONPATH` names it, the command stops with exit code 2 before any run.
-
-Installed packages are shared by both versions, so don't `pip install` the project that holds
-your agent: both sides could then run the same code. If the pull request changes the
-dependencies, both versions get the ones you install.
-
-Environment variables are each version's own only while its `agent.py` loads, which starts from
-those of the command. The runs share one environment with the changes of both, new's winning, and
-you get a warning if these differ. An installed package that sets a variable on import does so
-only for the version loaded first.
-
-A third copy of your project in `PYTHONPATH`, outside both checkouts, can be used by both
-versions without a warning.
+Comparing two checkouts, say the base branch against the pull request, isn't supported yet:
+the command stops with exit code 2. Python keeps one module per name, so the two checkouts
+could silently share code. Follow
+[issue #24](https://github.com/AnshAggr1303/agenttrial/issues/24).
 
 ## Exit codes
 
