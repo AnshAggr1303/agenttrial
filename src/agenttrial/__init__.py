@@ -1,6 +1,7 @@
 """AgentTrial: put every agent change on trial."""
 
 from agenttrial.adapters import AgentRun, AgentRunError, agent, record_usage, tool
+from agenttrial.diff import PathDiff, diff_paths
 from agenttrial.evals import (
     AnthropicJudge,
     CheckResult,
@@ -36,6 +37,7 @@ __all__ = [
     "Judge",
     "JudgeResult",
     "Outcome",
+    "PathDiff",
     "RunResults",
     "RunScore",
     "ScoreReport",
@@ -52,6 +54,7 @@ __all__ = [
     "__version__",
     "agent",
     "decide",
+    "diff_paths",
     "load_suite",
     "record_usage",
     "run_suite",

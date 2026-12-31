@@ -5,7 +5,7 @@ version, and get one verdict per test: **regression**, **improvement**, **no cha
 **run more** or **insufficient data**, plus how its behavior and cost changed.
 
 > Status: pre-alpha. The common format, test suites, the SDK decorators, the runner, the
-> evaluators and the verdict engine are in; the path diff and the CLI are next.
+> evaluators, the verdict engine and the path diff are in; the CLI is next.
 
 ## Why
 
