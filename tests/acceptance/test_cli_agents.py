@@ -387,19 +387,22 @@ def test_equal_module_names_from_one_directory(config: str, cli: Cli):
 
 
 class Finder:
-    """Knows a module that is in no directory, and counts how often it is executed."""
+    """Knows modules that are in no directory, and counts how often they are executed."""
 
     def __init__(self) -> None:
         self.executed = 0
+        self.files: dict[str, Path | None] = {"atx_hidden": None}  # each module's __file__
 
     def find_spec(self, name: str, path: object, target: object = None) -> ModuleSpec | None:
-        return spec_from_loader(name, self) if name == "atx_hidden" else None  # type: ignore[arg-type]
+        return spec_from_loader(name, self) if name in self.files else None  # type: ignore[arg-type]
 
     def create_module(self, spec: ModuleSpec) -> None:
         return None
 
     def exec_module(self, module: ModuleType) -> None:
         self.executed += 1
+        if file := self.files[module.__name__]:
+            module.__file__ = str(file)
         source = "import agenttrial\n"
         for name, answer in (("old", "good"), ("new", "BROKEN")):
             source += f"@agenttrial.agent(version={name!r})\n"
@@ -412,7 +415,8 @@ def finder(monkeypatch: pytest.MonkeyPatch) -> Iterator[Finder]:
     found = Finder()
     monkeypatch.setattr(sys, "meta_path", [*sys.meta_path, found])
     yield found
-    sys.modules.pop("atx_hidden", None)
+    for name in found.files:
+        sys.modules.pop(name, None)
 
 
 def test_module_that_only_a_finder_knows(finder: Finder, cli: Cli):
@@ -425,6 +429,54 @@ def test_finder_module_named_from_two_directories_is_refused(finder: Finder, cli
     config = cli.write("sub/agenttrial.yaml", "old: atx_hidden:old\nsuite: ../tests.yaml\n")
     cli.refused("run", "--config", config, "--new", "atx_hidden:new", says=("#24",))
     assert finder.executed == 0
+
+
+def test_two_finder_modules_are_refused(finder: Finder, cli: Cli):
+    finder.files = {name: cli.write(f"hidden/{name}.py", "") for name in ("atx_one", "atx_two")}
+    refused(cli, "atx_one:old", "atx_two:new", says="#24")
+    assert not (cli.cwd / ".agenttrial").exists()
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("atx_hidden", "agent.py"), ("agent.py", "atx_hidden"), ("atx_hidden", "agent")],
+)
+def test_finder_module_without_a_file_against_a_file_is_refused(
+    old: str, new: str, finder: Finder, cli: Cli
+):
+    write_agents(cli, "agent.py", old="'good'", new="'good'")
+    refused(cli, f"{old}:old", f"{new}:new", says="#24")
+    assert not (cli.cwd / ".agenttrial").exists()
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("old/agent.py", "new/agent.py"), ("old.agent", "new.agent"), ("old/agent.py", "new.agent")],
+)
+def test_hard_links_in_two_directories_are_refused(old: str, new: str, cli: Cli):
+    # Two checkouts can share the file that didn't change, but not what it imports.
+    write_agents(cli, "old/agent.py", old="'good'", new="'good'")
+    (cli.cwd / "new").mkdir()
+    try:
+        os.link(cli.cwd / "old/agent.py", cli.cwd / "new/agent.py")
+    except OSError:
+        pytest.skip("no hard links here")
+    refused(cli, f"{old}:old", f"{new}:new")
+    assert_nothing_loaded(cli)
+
+
+@pytest.mark.parametrize(
+    "other", ["linked/agent.py", "links/link.py", "bots/AGENT.py", "BOTS/agent.py"]
+)
+def test_one_file_named_in_two_ways(other: str, cli: Cli):
+    write_agents(cli, "bots/agent.py", old="'good'", new="'BROKEN'")
+    (cli.cwd / "linked").symlink_to(cli.cwd / "bots")
+    (cli.cwd / "links").mkdir()
+    (cli.cwd / "links/link.py").symlink_to(cli.cwd / "bots/agent.py")
+    if not (cli.cwd / other).exists():
+        pytest.skip("upper and lower case differ here")
+    assert_right_verdict(compare(cli, "bots/agent.py:old", f"{other}:new"))
+    assert_right_verdict(compare(cli, f"{other}:old", "bots/agent.py:new"))
 
 
 def test_refused_when_a_link_leads_to_another_directory(cli: Cli):
@@ -751,7 +803,8 @@ def test_process_is_left_as_it_was(
     write_agents(cli, "agent.py", loading, inside=inside, old="'good'", new="'good'")
     environ, before = os.environ, dict(os.environ)
     path, cwd = list(sys.path), os.getcwd()
-    done = compare(cli, "agent.py:old", "agent.py:new", *args, runs=1)
+    few = ("--fail-on", "REGRESSION")  # one run is too little data, which fails by default
+    done = compare(cli, "agent.py:old", "agent.py:new", *few, *args, runs=1)
     assert done.code == code, done
     assert os.environ is environ
     assert dict(os.environ) == before

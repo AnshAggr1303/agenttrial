@@ -210,6 +210,7 @@ def test_documented_example_has_the_keys_of_a_real_report(cli: Cli):
     done = cli("run", "--config", DEMO / "agenttrial.yaml", "--out-dir", "runs", "--json", "-")
     assert_same_keys(example, json.loads(done.out))
     assert example["identical_behavior"] is json.loads(done.out)["identical_behavior"] is False
+    assert example["settings"]["fail_on"] == ["REGRESSION", "INSUFFICIENT_DATA"]
     assert re.search(r"^\| `identical_behavior` \|", text, re.MULTILINE), "not in the table"
 
 
@@ -222,7 +223,7 @@ def test_documented_example_has_the_keys_of_a_real_report(cli: Cli):
 @pytest.mark.parametrize("runs", [6, 3], ids=["regression", "too little data"])
 def test_saved_report_is_shown_the_same_way(args: list[str], runs: int, cli: Cli):
     cli.write("agenttrial.yaml", "confidence: 0.9")
-    done = cli.run("--runs", runs, *args)
+    done = cli.run("--runs", runs, "--fail-on", "REGRESSION", *args)
     assert done.code == (1 if runs == 6 else 0)
     [folder] = (cli.cwd / ".agenttrial" / "runs").iterdir()
     # Neither the agents nor the settings are needed any more.
@@ -238,6 +239,9 @@ def test_fail_on_of_the_run_still_counts(cli: Cli):
     again = cli("report", saved_dir(done.out), code=1)
     assert "RUN_MORE" in last_line(again.out)
     done = cli.run("--fail-on", "IMPROVEMENT", code=0)
+    cli("report", saved_dir(done.out), code=0)
+    # Also if the default would fail.
+    done = cli.run("--runs", 3, "--fail-on", "REGRESSION", code=0)
     cli("report", saved_dir(done.out), code=0)
 
 

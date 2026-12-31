@@ -39,7 +39,8 @@ def assert_warned(done: Result, expected: bool = True) -> None:
 
 def check(cli: Cli, expected: bool, *args: object) -> None:
     """The run, its report and `agenttrial report` all say the same."""
-    done = cli.run("--json", "report.json", *args, code=0)
+    # Few runs are too little data, which fails by default.
+    done = cli.run("--json", "report.json", "--fail-on", "REGRESSION", *args, code=0)
     assert_warned(done, expected)
     report = json.loads((cli.cwd / "report.json").read_text(encoding="utf-8"))
     assert report["identical_behavior"] is expected
