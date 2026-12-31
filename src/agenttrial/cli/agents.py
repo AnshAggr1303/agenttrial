@@ -8,7 +8,13 @@ A checkout is an agent's file path without the ending both share (old/bots/agent
 new/bots/agent.py: old/ and new/). If the file names differ, it is the path up to the
 first part that differs.
 
-Guaranteed, unless both references name the same file (which is then loaded once, as is):
+Environment variables: each agent is loaded with those the command started with. The runs
+share `os.environ` with the changes of both, new's where both changed a variable, and a
+warning names the variables whose changes differ. Afterwards it is as before. The keys each
+agent left there while loading are still hidden in what we print and save.
+
+Guaranteed for modules, unless both references name the same file (which is then loaded
+once, and its changes to the environment apply):
 
 - Each agent is imported from the same sys.modules and sys.path. Modules it loads that
   are not installed or standard library are dropped again, and so are its changes to
@@ -22,8 +28,11 @@ Not guaranteed:
 
 - Imports during the runs may fail, because sys.path no longer holds what `agent.py` added.
 - Installed packages and the standard library are shared, with everything they hold,
-  such as a registry that both agents add to. So are environment variables, the current
-  directory and import hooks.
+  such as a registry that both agents add to. So are the current directory and import hooks.
+- An installed package that sets an environment variable when it is imported does so only
+  for the version loaded first.
+- A variable read during the runs has the shared value, not each version's own.
+- A key that `agent.py` sets and removes again while loading is not known, so not hidden.
 - Code from outside both checkouts may be shared, rightly or not: a third copy of the
   project in PYTHONPATH, or a module the calling process had loaded.
 - Only modules in sys.modules with a file are seen: not code that is run with `exec`,
@@ -46,7 +55,7 @@ from types import ModuleType
 
 from agenttrial.adapters.sdk import AgentRun
 from agenttrial.cli.config import is_file
-from agenttrial.cli.text import CliError
+from agenttrial.cli.text import CliError, remember_keys
 
 
 @dataclass
@@ -55,6 +64,8 @@ class Agents:
     new: AgentRun
     # The checkouts' modules that were imported since loading.
     late_imports: Callable[[], list[str]]
+    # The environment variables that the two changed differently.
+    differing: list[str]
 
 
 @contextlib.contextmanager
@@ -66,14 +77,24 @@ def loaded_agents(old: str, new: str, *, old_base: Path, new_base: Path) -> Iter
     modules = _Modules(_checkouts(old_file, new_file) if isolate else ())
     outer, outer_path = dict(sys.modules), list(sys.path)
     hidden: list[tuple[ModuleType, str, object]] = []
+    environment = dict(os.environ)
+    remember_keys()
     try:
         hidden = _drop([name for name, module in outer.items() if modules.inside(module)])
         files: dict[Path, ModuleType] = {}  # one file named twice is run once
         agents: list[AgentRun] = []
         loads: list[dict[str, list[Path]]] = []
-        for reference, module, attr, directory in refs:
+        changes: list[dict[str, str | None]] = []
+        for (reference, module, attr, directory), file in zip(
+            refs, (old_file, new_file), strict=True
+        ):
             before, path = dict(sys.modules), list(sys.path)
-            agents.append(_load(reference, module, attr, directory, files))
+            _set_environ(environment)
+            try:
+                agents.append(_load(reference, module, attr, directory, file, files))
+            finally:
+                remember_keys()  # also for the message if it failed
+            changes.append(_changes(environment, os.environ))
             if isolate:
                 loaded = modules.new_since(before)  # while sys.path is still the agent's
                 loads.append(loaded)
@@ -82,19 +103,43 @@ def loaded_agents(old: str, new: str, *, old_base: Path, new_base: Path) -> Iter
                 sys.path[:] = path
         if isolate:
             _refuse_shared(modules, *loads)
+        old_changes, new_changes = changes
+        both = old_changes | new_changes
+        _set_environ({n: v for n, v in (environment | both).items() if v is not None})
+        differing = sorted(
+            name
+            for name in both
+            if old_changes.get(name, environment.get(name))
+            != new_changes.get(name, environment.get(name))
+        )
         start = dict(sys.modules)
 
         def late_imports() -> list[str]:
             new = modules.new_since(start)
             return sorted(n for n, found in new.items() if any(map(modules.holds, found)))
 
-        yield Agents(agents[0], agents[1], late_imports)
+        # One file is loaded once, so there is nothing that could differ.
+        yield Agents(agents[0], agents[1], late_imports, differing if isolate else [])
     finally:
+        remember_keys()  # set during the runs, and an error may still be printed
+        _set_environ(environment)
         _drop(modules.new_since(outer))
         sys.modules.update(outer)
         for package, child, submodule in hidden:
             setattr(package, child, submodule)
         sys.path[:] = outer_path
+
+
+def _changes(start: Mapping[str, str], now: Mapping[str, str]) -> dict[str, str | None]:
+    """The variables that are not as they were, None for a removed one."""
+    return {n: now.get(n) for n in {*start, *now} if start.get(n) != now.get(n)}
+
+
+def _set_environ(values: Mapping[str, str]) -> None:
+    """In place: an agent may hold `os.environ` itself, by `from os import environ`."""
+    for name in set(os.environ) - set(values):
+        del os.environ[name]
+    os.environ.update({n: v for n, v in values.items() if os.environ.get(n) != v})
 
 
 def _split(reference: str, base: Path) -> tuple[Path | str, str, Path]:
@@ -239,7 +284,12 @@ def _refuse_shared(
 
 
 def _load(
-    reference: str, module: Path | str, attr: str, directory: Path, files: dict[Path, ModuleType]
+    reference: str,
+    module: Path | str,
+    attr: str,
+    directory: Path,
+    file: Path,
+    files: dict[Path, ModuleType],
 ) -> AgentRun:
     if isinstance(module, Path) and not module.is_file():
         raise CliError(f"{reference}: no such file: {module}")
@@ -247,12 +297,13 @@ def _load(
     sys.path.insert(0, str(directory))
     importlib.invalidate_caches()
     try:
-        if isinstance(module, str):
-            loaded = importlib.import_module(module)
-        elif module in files:
-            loaded = files[module]
+        # One file is run once, however it is named: `agent:bot` and `agent.py:bot2`.
+        if file in files:
+            loaded = files[file]
+        elif isinstance(module, str):
+            loaded = files[file] = importlib.import_module(module)
         else:
-            loaded = files[module] = _import_file(module)
+            loaded = files[file] = _import_file(module)
         missing = object()
         found = getattr(loaded, attr, missing)
     except KeyboardInterrupt:

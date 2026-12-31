@@ -1,5 +1,6 @@
 """Module isolation between two checkouts, beyond what the acceptance tests cover."""
 
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from agenttrial.cli.agents import loaded_agents
+from agenttrial.cli.text import forgetting_keys, redact
 
 AGENT = """\
 import agenttrial
@@ -76,3 +78,14 @@ def test_file_named_like_a_standard_module(tmp_path: Path):
     import json
 
     assert not hasattr(json, "bot")
+
+
+def test_key_set_during_the_runs_stays_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("ATX_API_KEY", raising=False)
+    old, new = (checkout(tmp_path, name, "ANSWER = 'x'", {}) for name in ("base", "head"))
+    # An error from the runs is only printed once the environment has been restored.
+    with forgetting_keys():
+        with loaded_agents(old, new, old_base=tmp_path, new_base=tmp_path):
+            os.environ["ATX_API_KEY"] = "value-123456"
+        assert "ATX_API_KEY" not in os.environ
+        assert redact("got value-123456") == "got [redacted]"

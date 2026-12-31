@@ -1,6 +1,6 @@
 import pytest
 
-from agenttrial.cli.text import clean, redact
+from agenttrial.cli.text import clean, forgetting_keys, redact, remember_keys
 
 
 @pytest.mark.parametrize("name", ["OPENAI_APIKEY", "GH_TOKEN", "DB_PASSWORD", "aws_secret_key"])
@@ -24,3 +24,13 @@ def test_clean_escapes_before_it_cuts():
 def test_clean_redacts(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SOME_API_KEY", "value-123456")
     assert clean("got value-123456") == "got [redacted]"
+
+
+def test_remembered_keys_stay_hidden_until_the_command_ends(monkeypatch: pytest.MonkeyPatch):
+    with forgetting_keys():
+        monkeypatch.setenv("SOME_API_KEY", "value-123456")
+        remember_keys()
+        monkeypatch.delenv("SOME_API_KEY")
+        assert redact("got value-123456") == "got [redacted]"
+    # A process that runs many commands must not collect their keys.
+    assert redact("got value-123456") == "got value-123456"

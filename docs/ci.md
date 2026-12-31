@@ -80,6 +80,14 @@ Installed packages are shared by both versions, so don't `pip install` the proje
 your agent: both sides could then run the same code. If the pull request changes the
 dependencies, both versions get the ones you install.
 
+Environment variables are each version's own only while its `agent.py` loads, which starts from
+those of the command. The runs share one environment with the changes of both, new's winning, and
+you get a warning if these differ. An installed package that sets a variable on import does so
+only for the version loaded first.
+
+A third copy of your project in `PYTHONPATH`, outside both checkouts, can be used by both
+versions without a warning.
+
 ## Exit codes
 
 | Code | Meaning |

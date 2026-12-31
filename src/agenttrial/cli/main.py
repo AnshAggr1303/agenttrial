@@ -17,7 +17,7 @@ from agenttrial.cli.init import write_starters
 from agenttrial.cli.render import print_report
 from agenttrial.cli.report import Report, load_report, to_json
 from agenttrial.cli.run import execute, prepare
-from agenttrial.cli.text import CliError, clean, redact
+from agenttrial.cli.text import CliError, clean, forgetting_keys, redact
 from agenttrial.suite import SuiteError
 
 app = typer.Typer(
@@ -31,21 +31,22 @@ app = typer.Typer(
 
 def _exit_with(body: Callable[[], int]) -> NoReturn:
     """Run a command. Any failure of ours is 2: Python's 1 would look like a regression."""
-    try:
-        code = body()
-        sys.stdout.flush()  # here, where a closed pipe is still ours to handle
-    except (CliError, SuiteError) as exc:
-        code = _fail(str(exc))
-    except KeyboardInterrupt:
-        typer.echo("interrupted", err=True)
-        code = 130
-    except BaseException as exc:
-        # A closed stdout, as in `agenttrial run | true`. rich makes it a SystemExit.
-        if isinstance(exc, BrokenPipeError) or isinstance(exc.__context__, BrokenPipeError):
-            _discard_stdout()
-            code = 2
-        else:
-            code = _fail(f"{type(exc).__name__}: {exc}", one_line=True)
+    with forgetting_keys():
+        try:
+            code = body()
+            sys.stdout.flush()  # here, where a closed pipe is still ours to handle
+        except (CliError, SuiteError) as exc:
+            code = _fail(str(exc))
+        except KeyboardInterrupt:
+            typer.echo("interrupted", err=True)
+            code = 130
+        except BaseException as exc:
+            # A closed stdout, as in `agenttrial run | true`. rich makes it a SystemExit.
+            if isinstance(exc, BrokenPipeError) or isinstance(exc.__context__, BrokenPipeError):
+                _discard_stdout()
+                code = 2
+            else:
+                code = _fail(f"{type(exc).__name__}: {exc}", one_line=True)
     raise typer.Exit(code)
 
 

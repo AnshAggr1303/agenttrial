@@ -106,7 +106,18 @@ def prepare(settings: Settings, bases: dict[str, Path]) -> Iterator[Job]:
         old, new = agents.old, agents.new
         if clean_text(old.version) == clean_text(new.version):
             raise CliError(f"old and new need different versions, both are {old.version!r}")
+        _warn_of_environment(agents.differing)
         yield Job(settings, suite, old, new, judge, out_dir, cache_dir, agents.late_imports)
+
+
+def _warn_of_environment(names: list[str]) -> None:
+    # Names only: a value may be a key.
+    if names:
+        print(
+            f"warning: {clean(', '.join(names), 500)}: environment variables that old and new "
+            "changed differently while loading. During the runs both versions see the same value.",
+            file=sys.stderr,
+        )
 
 
 def _warn_of_late_imports(job: Job) -> None:

@@ -113,6 +113,12 @@ What the command line doesn't handle yet:
   run can fail, or trigger a warning if the function changes `sys.path` itself. If both load
   one file of a checkout, say through `PYTHONPATH`, the command refuses to run. Installed
   packages are shared. Old and new also need different `version=` strings.
+- **Environment variables** (say from `load_dotenv()`): each `agent.py` loads with those the
+  command started with, but the runs share one environment with the changes of both, and warn
+  if these differ. An installed package that sets one on import does so only for the version
+  loaded first.
+- **A third copy of your project** in `PYTHONPATH`, outside both checkouts, can be used by both
+  versions without a warning.
 - **Ctrl+C with an async agent that blocks the event loop**, e.g. with `time.sleep`: the first
   one waits until the runs already queued have had their turn. A second one ends the process
   at once.
