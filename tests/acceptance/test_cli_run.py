@@ -137,8 +137,11 @@ class Cli:
         self.write("tests.yaml", SUITE)
 
     def __call__(self, *args: object, code: int | None = None) -> Result:
-        from agenttrial.cli import app
         from typer.testing import CliRunner
+
+        # isort: split
+        # On its own, because ruff sorts it differently before the module exists.
+        from agenttrial.cli import app
 
         importlib.invalidate_caches()
         done = CliRunner().invoke(app, [str(arg) for arg in args])
