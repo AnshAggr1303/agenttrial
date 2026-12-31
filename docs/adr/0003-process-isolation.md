@@ -1,0 +1,135 @@
+# ADR-0003: One process per version
+
+**Status:** Proposed · **Date:** 2026-12-31
+
+## Context
+A pull request is naturally compared as two checkouts (`old/agent.py:bot` against
+`new/agent.py:bot`). Both have modules with the same names, and a process has one module
+per name, one environment and one current directory. Keeping them apart inside one process
+gave wrong verdicts ([issue #24](https://github.com/AnshAggr1303/agenttrial/issues/24)).
+
+## Decision
+`agenttrial run` starts two child processes, one for old and one for new. They only load
+the agent and make runs. The parent never imports agent code and does everything else.
+It does this for two agents in one project too: one code path, and no guessing.
+
+### What each process has
+- **Modules and `sys.path`:** its own, so relative `PYTHONPATH` entries also resolve in its
+  own start directory. The child runs with `-P`, so the current directory isn't added by
+  itself. It then adds the agent's directory, as today.
+- **Environment:** a copy of the one the command started with. Changes stay in that child.
+- **Current directory:** a file's *project root* is its nearest ancestor with `.git` or
+  `pyproject.toml`. With the same root for both, both start in the command's directory, as
+  today. With two roots, each starts in its own. If a file has no root and the two files
+  are in different folders, exit 2 and ask for `--old-dir` and `--new-dir`, which always
+  win. The directories are printed, so that a wrong guess is visible.
+- **Still shared:** installed packages, `PYTHONPATH` itself, the file system, network
+  services and their caches.
+- **Shared project files (two roots):** a file belongs to the innermost root holding it.
+  Each child lists the files of its modules after loading. Exit 2 before any call if one
+  loaded a file of the other's root, if both loaded the same file that is not installed, not
+  standard library and not AgentTrial, or if an installed module also exists in a root
+  (`<root>/name` or `<root>/src/name`). Checked again after the runs, for late imports: then
+  no verdict is given.
+- **Only documented:** data files read by absolute path, code run with `exec`, shared
+  databases and temp files, and dependencies that differ between the checkouts.
+
+### Starting and talking
+- **A fresh interpreter** (`sys.executable -P -m ...`), not `fork`: fork copies the parent's
+  modules, is unsafe with threads and doesn't exist on Windows. `multiprocessing` with
+  `spawn` hands the parent's `sys.path` to the child, which is what we want to avoid.
+- **Messages are length-prefixed JSON on the child's stdin and stdout.** The parent sends
+  `run`, `cancel` and `bye`; the child sends `ready` (version, module files), a `Conversation`
+  per run, a heartbeat, an error, and at the end its module files again. It reads on a thread.
+
+  | Option | Judgement |
+  | --- | --- |
+  | stdin and stdout pipes | **Chosen.** Standard library, all systems, EOF shows a death. |
+  | Extra pipe or local socket | More setup, different on Windows. A socket others could reach. |
+  | Files in the run directory | Needs polling and locks, and puts messages on disk. |
+
+  No `pickle`: loading it can run code.
+- **Agent output:** before loading, the child moves the protocol pipes to private
+  descriptors, points descriptor 1 at stderr and descriptor 0 at the null device. So
+  `print`, C code and subprocesses write to stderr and can't corrupt the protocol, and
+  `input()` gets EOF. Agent prints therefore move from stdout to stderr.
+
+### Scheduling stays in the parent
+`_plan` yields, test by test in suite order and for each run number: old, then new (old #0,
+new #0, old #1, ...). `run_all` starts the next one whenever fewer than `concurrency` runs
+are active. So the *start* order alternates; runs end in any order, and pairs don't wait for
+each other. Tests follow one another. The runner stays as it is, except that "make this
+run" becomes a call to a child. Hence:
+- One `concurrency` limit and one `max_cost_usd` for both, checked before each start. Cost
+  arrives in the `Conversation`. Running runs finish, as today.
+- Both children are loaded before the first run.
+- The child applies `run_timeout_s` and runs sync agents on its own threads, using the
+  runner's code. The parent writes every file.
+
+An agent that blocks its event loop now stalls only its own version. The child's loop sends
+a heartbeat every second; with runs active and none for `run_timeout_s + 10` seconds, the
+parent kills the child.
+
+### Ctrl+C and leftover processes
+Each child starts in its own session (`start_new_session=True`), so the terminal's SIGINT
+reaches **only the parent**. Children don't ignore SIGINT, because their subprocesses would
+inherit that.
+- **First press:** the parent stops starting runs, blocks the judge and sends `cancel`.
+  Finished runs are already saved. Agents get 4 seconds to clean up, then the parent kills
+  each child's process group, so that the command ends within 5 seconds.
+- **Second press:** the parent kills both groups and exits.
+- **Normal end:** `bye`, so that exit hooks (say a trace upload) run; kill after 4 seconds.
+- **Crashed or hung child:** the parent kills its group, which holds its subprocesses.
+- **Killed parent:** the child's reader thread gets EOF and kills its own group.
+- **Can be left over:** a subprocess that starts its own session, or a child of a killed
+  parent that is stuck in C code holding the GIL.
+
+### Errors, exit codes and keys
+- **Loading fails:** exit 2 with the same message as today, before any call.
+- **The agent raises in a run:** an errored `Conversation`, as today.
+- **A child dies** (segfault, out of memory, `os._exit`, `SystemExit` in a run, killed as
+  hung): this is a runner failure (spec 004, rule 6). Stop both, keep the saved runs, say
+  which version and how it ended, exit 2, no verdict. A crash never exits 1.
+- **Keys:** they travel only in the inherited environment, never in arguments or messages.
+  A child redacts its own keys, also those `agent.py` loaded, from everything it sends.
+  The parent can't know them otherwise. The agent's own stderr passes through unfiltered.
+  The judge uses the key of the command's environment, as today.
+
+### What doesn't change
+Judge calls, scoring, verdicts, path diff and reports stay in the parent. The public
+`run_suite` keeps its signature and runs in one process: it takes objects that are already
+loaded. Two agents in one project keep their references and results, but no longer share
+module-level state (a cache, a rate limiter), and a file that holds both is run twice.
+
+### Windows and cost
+Windows uses the same pipes, with `CREATE_NEW_PROCESS_GROUP` so that Ctrl+C reaches only
+the parent. Killing a child there does not kill its subprocesses; that needs a Job Object
+(through `ctypes`, no new dependency). None of this has been tried on Windows.
+
+Each child is a new interpreter: `import agenttrial` took about 0.2 s on a Mac with Python
+3.14 (25 ms for an empty one), plus the agent's imports. The two load side by side. Memory
+is used twice. Both costs are small next to the model calls.
+
+## Alternatives
+- **Isolation inside one process** (unloading modules). Rejected: tried, and two reviews
+  found false and missed regressions (issue #24).
+- **Subinterpreters.** Rejected: they need Python 3.14 in the standard library (we support
+  3.11), the current directory is shared, and `pydantic_core` can't be imported in one.
+- **One process per run.** Rejected: it pays the start-up for every run and loses the
+  agent's warm caches and clients, which it has in production.
+- **Containers.** Rejected: they need Docker on every laptop and CI runner.
+
+## Consequences
+The CLI's module unloading and its two-checkout refusal go away, and `docs/ci.md` shows two
+checkouts again. We now own a small protocol and process cleanup, and debuggers need to
+follow child processes. Verdict rules and stored formats don't change.
+
+## Open questions
+| Question | Recommendation |
+| --- | --- |
+| Also use children for two agents in one project? | Yes, one path to test. |
+| Restart a dead child and count its runs as errors? | No, stop. Revisit if users ask. |
+| A copy without `.git` or `pyproject.toml` inside the project counts as that project, and shares its directory. Enough to print it? | Yes, with `--old-dir`/`--new-dir`, and say so in `docs/ci.md`. |
+| Allow an override for the shared-file refusal? | Not until a real case needs it. |
+| Windows Job Object in the first version? | No, a follow-up; document the gap. |
+| A separate Python environment per checkout, for differing dependencies? | Later. |
