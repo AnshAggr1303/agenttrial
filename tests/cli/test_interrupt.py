@@ -56,7 +56,7 @@ def test_a_wakeup_fd_is_set_only_while_the_pipeline_runs(
     before = signal.signal(signal.SIGINT, mine)
     try:
         agents = ["--old", "wakeup_agents.py:old", "--new", "wakeup_agents.py:new"]
-        done = CliRunner().invoke(app, ["run", *agents])
+        done = CliRunner().invoke(app, ["run", *agents, "--fail-on", "REGRESSION"])
         assert done.exit_code == 0, done.stderr
         seen = [int(line) for line in (tmp_path / "fds.log").read_text().split()]
         assert len(seen) == 4

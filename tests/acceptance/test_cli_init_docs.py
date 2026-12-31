@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import tomllib
 from collections.abc import Iterator
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -31,9 +32,15 @@ def test_init_writes_files_that_work(cli: Cli):
     for name in STARTERS:
         assert name in done.out + done.err
     suite = agenttrial.load_suite("tests.yaml")
-    done = cli.run("--runs", 1)
-    assert done.code in (0, 1), done
+    cli.run("--runs", 1, code=1)  # one run is too little data
     assert cli.calls() == 2 * len(suite.tests)
+
+
+def test_starter_config_shows_the_default_of_fail_on(cli: Cli):
+    cli("init", code=0)
+    text = (cli.cwd / "agenttrial.yaml").read_text(encoding="utf-8")
+    [line] = re.findall(r"^#? *(fail_on:.*)", text, re.MULTILINE)
+    assert yaml.safe_load(line) == {"fail_on": ["REGRESSION", "INSUFFICIENT_DATA"]}
 
 
 @pytest.mark.parametrize("existing", [STARTERS[:1], STARTERS[1:], STARTERS])
@@ -66,9 +73,51 @@ def test_help_names_the_commands(cli: Cli):
 
 def test_package_installs_the_program():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["name"] == "agenttrial-ai"
     assert project["scripts"] == {"agenttrial": "agenttrial.cli:app"}
     names = {re.split(r"[^\w-]", needed)[0] for needed in project["dependencies"]}
     assert names == {"pydantic", "pyyaml", "typer", "rich"}
+
+
+def test_installed_distribution():
+    installed = metadata.distribution("agenttrial-ai")
+    programs = installed.entry_points.select(group="console_scripts")
+    assert {program.name: program.value for program in programs} == {
+        "agenttrial": "agenttrial.cli:app"
+    }
+
+
+# Our own CI
+
+
+def test_ci_also_runs_the_gates_with_the_lowest_versions():
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    workflow: dict[str, Any] = yaml.safe_load(text)
+    jobs: dict[str, dict[str, Any]] = workflow["jobs"]
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "write" not in str([job.get("permissions") for job in jobs.values()])
+
+    # The job that was there, but for the versions of its actions.
+    present = jobs.pop("verify")
+    assert present["strategy"]["matrix"] == {"python": ["3.11", "3.12", "3.13"]}
+    used = [step["uses"].split("@")[0] for step in present["steps"] if "uses" in step]
+    assert used == ["actions/checkout", "astral-sh/setup-uv"]
+    commands = [step["run"] for step in present["steps"] if "run" in step]
+    assert commands == ["uv sync --locked", "./scripts/verify.sh"]
+    assert "UV_RESOLUTION" not in {**workflow.get("env", {}), **present.get("env", {})}
+
+    # Every `uv run` in verify.sh syncs again, so a flag for `uv sync` alone is undone by it.
+    lowest = [
+        job
+        for job in jobs.values()
+        for step in job["steps"]
+        if "./scripts/verify.sh" in step.get("run", "")
+        and {**job.get("env", {}), **step.get("env", {})}.get("UV_RESOLUTION") == "lowest-direct"
+    ]
+    assert len(lowest) == 1, "no job runs verify.sh with UV_RESOLUTION: lowest-direct in its env"
+    # These would use uv.lock as it is, or hide a failure.
+    for word in ("--locked", "--frozen", "UV_LOCKED", "UV_FROZEN", "continue-on-error"):
+        assert word not in str(lowest)
 
 
 # The documentation
@@ -164,14 +213,31 @@ def test_readme_shows_real_output(cli: Cli):
     assert "agenttrial run" in text
 
 
-def test_docs_do_not_install_someone_elses_package():
-    # `agenttrial` on PyPI is not this project.
+def test_docs_install_from_github():
+    # `agenttrial` on PyPI is not this project, and `agenttrial-ai` isn't there yet.
     readme = ROOT / "README.md"
-    files = [readme, DEMO / "README.md", *(ROOT / "docs").glob("*.md")]
-    from_pypi = re.compile(
-        r"(?:pip3? install|pipx (?:install|run)|uv add|uvx|uv tool (?:install|run))"
-        r"(?:\s+-\S+)*\s+[\"']?agenttrial(?!(?:\[[^\]]*\])?\s*@)\b.*"
+    docs = [file for file in (ROOT / "docs").rglob("*.md") if "specs" not in file.parts]
+    command = re.compile(
+        r"(?:pip3? install|pipx (?:install|run)|uv add|uvx|uv tool (?:install|run))\b[^`\n;&|]*"
     )
-    found = {file.name: from_pypi.findall(file.read_text(encoding="utf-8")) for file in files}
-    assert not any(found.values()), found
-    assert "git+https://github.com/AnshAggr1303/agenttrial" in readme.read_text(encoding="utf-8")
+    name = re.compile(r"(?<![\w/.-])agenttrial.*")
+    source = re.compile(
+        r"agenttrial-ai(?:\[[^\]]*\])? @ git\+https://github\.com/AnshAggr1303/agenttrial(?![\w-])"
+    )
+    ours = set()
+    for file in (readme, DEMO / "README.md", *docs):
+        for line in command.findall(file.read_text(encoding="utf-8")):
+            if found := name.search(line):
+                assert source.match(found[0]), f"{file.name}: {line}"
+                ours.add(file.name)
+    assert {"README.md", "ci.md"} <= ours
+
+
+@pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])
+def test_docs_name_the_labels_that_fail_by_default(name: str):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    paragraphs = [" ".join(part.split()) for part in re.split(r"\n\s*\n", text)]
+    words = ("default", "--fail-on", "`REGRESSION`", "`INSUFFICIENT_DATA`")
+    assert any(all(word in part for word in words) for part in paragraphs)
+    assert "`REGRESSION` alone" not in text
+    assert "By default that exits 0" not in " ".join(text.split())

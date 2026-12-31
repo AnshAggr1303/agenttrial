@@ -6,7 +6,8 @@
 - the file given with `--json PATH`. With `--json -` it goes to stdout instead of the table.
 
 `agenttrial report RUN_DIR --json PATH` writes it again from a saved run. A run that ends
-with exit code 2 has no report.
+with exit code 2 has no report, except when only the `--json` path couldn't be written: then
+the report is in the run directory.
 
 The report holds no conversation text: no inputs, replies, tool arguments, tool results or
 error messages. It does hold test ids, tool names, version strings and your settings.
@@ -54,7 +55,8 @@ are made up):
     "correction": "bonferroni",
     "k": 5,
     "fail_on": [
-      "REGRESSION"
+      "REGRESSION",
+      "INSUFFICIENT_DATA"
     ],
     "out_dir": ".agenttrial/runs",
     "min_valid_runs": 5

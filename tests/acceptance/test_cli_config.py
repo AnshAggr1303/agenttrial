@@ -127,7 +127,7 @@ def test_defaults(cli: Cli):
         "correction": "bonferroni",
         "k": 5,
         "min_valid_runs": 5,
-        "fail_on": ["REGRESSION"],
+        "fail_on": ["REGRESSION", "INSUFFICIENT_DATA"],
     }
 
 
@@ -137,10 +137,19 @@ def test_empty_fail_on_never_fails(cli: Cli):
     cli("run", *AGENTS, "--fail-on", "REGRESSION", code=1)
 
 
+def test_fail_on_in_the_config_replaces_the_default(cli: Cli):
+    cli.write("agenttrial.yaml", "fail_on: [REGRESSION]\nruns: 3")
+    done = cli("run", *AGENTS, "--json", "report.json", code=0)
+    assert " INSUFFICIENT_DATA " in row(done.out, "hard")
+    report = json.loads((cli.cwd / "report.json").read_text(encoding="utf-8"))
+    assert report["settings"]["fail_on"] == ["REGRESSION"]
+    cli("run", *AGENTS, "--fail-on", "INSUFFICIENT_DATA", code=1)
+
+
 def test_timeout_is_used(cli: Cli):
     slow = "import asyncio\nawait asyncio.sleep(30)\nreturn 'good'"
     cli.write("agents.py", agent_source(new=slow))
-    done = cli("run", *AGENTS, "--timeout", 0.05, "--runs", 1, "--concurrency", 4, code=0)
+    done = cli("run", *AGENTS, "--timeout", 0.05, "--runs", 1, "--concurrency", 4, code=1)
     assert " 1/1 0/0 " in row(done.out, "hard")
 
 

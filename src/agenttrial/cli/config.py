@@ -34,7 +34,7 @@ class Settings(BaseModel):
     margin: float = Field(default=0.2, gt=0, le=1)
     correction: Correction = "bonferroni"
     k: int = Field(default=5, ge=1)
-    fail_on: list[Label] = Field(default_factory=lambda: ["REGRESSION"])
+    fail_on: list[Label] = Field(default_factory=lambda: ["REGRESSION", "INSUFFICIENT_DATA"])
     out_dir: str = ".agenttrial/runs"
 
 

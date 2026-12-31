@@ -284,7 +284,7 @@ def test_confidence_in_the_header_is_not_rounded(cli: Cli):
 
 def test_nothing_to_compare_is_not_a_number(cli: Cli):
     cli.write("agents.py", agent_source(new="raise RuntimeError('down')"))
-    done = cli.run(code=0)
+    done = cli.run(code=1)
     assert row(done.out, "hard") == "hard INSUFFICIENT_DATA 6/6 0/0 n/a no valid runs in new n/a"
 
 
@@ -367,7 +367,7 @@ def test_results_are_saved(cli: Cli):
 
 
 def test_budget_stop_is_said(cli: Cli):
-    done = cli.run("--max-cost", 0.05, "--concurrency", 1, code=0)
+    done = cli.run("--max-cost", 0.05, "--concurrency", 1, code=1)
     assert cli.calls() < 24
     assert "budget" in done.out.lower()
     assert row(done.out, "easy").startswith("easy INSUFFICIENT_DATA 0/0 0/0 n/a")
@@ -424,7 +424,8 @@ def test_details_of_three_lines_need_no_summary(cli: Cli):
         (["--fail-on", "RUN_MORE"], 1),
         (["--fail-on", "INSUFFICIENT_DATA"], 0),  # it replaces the default
         (["--fail-on", "INSUFFICIENT_DATA", "--fail-on", "REGRESSION"], 1),
-        (["--runs", "3"], 0),  # INSUFFICIENT_DATA alone doesn't fail
+        (["--runs", "3"], 1),  # INSUFFICIENT_DATA, which is in the default
+        (["--runs", "3", "--fail-on", "REGRESSION"], 0),
         (["--runs", "3", "--fail-on", "INSUFFICIENT_DATA"], 1),
         (["--fail-on", "IMPROVEMENT"], 0),
     ],
@@ -432,6 +433,32 @@ def test_details_of_three_lines_need_no_summary(cli: Cli):
 def test_exit_code_follows_fail_on(args: list[str], code: int, cli: Cli):
     done = cli.run(*args, code=code)
     assert last_line(done.out).startswith(f"exit {code}:")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "runs", "label", "code"),
+    [
+        ("return 'good'", BAD, 6, "REGRESSION", 1),
+        ("return 'good'", "return 'good'", 3, "INSUFFICIENT_DATA", 1),
+        ("return 'good'", "raise RuntimeError('down')", 6, "INSUFFICIENT_DATA", 1),
+        ("return 'good'", "return 'good'", 6, "RUN_MORE", 0),
+        ("return 'good'", "return 'good'", 20, "NO_CHANGE", 0),
+        (BAD, "return 'good'", 6, "IMPROVEMENT", 0),
+    ],
+    ids=["worse", "few runs", "new always crashes", "run more", "no change", "better"],
+)
+def test_labels_that_fail_by_default(
+    old: str, new: str, runs: int, label: str, code: int, cli: Cli
+):
+    cli.write("agents.py", agent_source(old, new))
+    done = cli.run("--runs", runs, "--json", "report.json", code=code)
+    report = json.loads((cli.cwd / "report.json").read_text(encoding="utf-8"))
+    assert {name for name, count in report["counts"].items() if count} == {label}
+    assert report["settings"]["fail_on"] == ["REGRESSION", "INSUFFICIENT_DATA"]
+    assert report["exit_code"] == code
+    if code:
+        assert last_line(done.out) == f"exit 1: {label} found"
+    assert last_line(cli("report", saved_dir(done.out), code=code).out) == last_line(done.out)
 
 
 def test_improvement_is_not_a_failure(cli: Cli):
@@ -453,6 +480,9 @@ def test_failure_of_agenttrial_itself_is_not_a_regression(cli: Cli):
     # The report can't be written: only found out after the runs, but still not 1.
     done = cli.run("--json", ".", code=2)
     assert done.err.strip()
+    # The runs were paid for, so their report is in the run directory.
+    [folder] = (cli.cwd / ".agenttrial" / "runs").iterdir()
+    assert row(cli("report", folder, code=1).out, "hard").startswith("hard REGRESSION")
 
 
 # Escaping
