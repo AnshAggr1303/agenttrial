@@ -129,6 +129,7 @@ class SimulatedBrain:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cost_usd=input_tokens * _INPUT_PRICE + output_tokens * _OUTPUT_PRICE,
+            simulated=True,
         )
 
 
@@ -173,14 +174,14 @@ def _run_tool(use: Any) -> dict[str, Any]:
 
 
 class AnthropicBrain:
-    """A tool-use loop with Claude. Needs `pip install agenttrial[anthropic]`."""
+    """A tool-use loop with Claude. Needs `pip install anthropic`."""
 
     def __init__(self, model: str = "claude-haiku-5-5", *, prompt_file: Path) -> None:
         try:
             anthropic = importlib.import_module("anthropic")
         except ImportError as exc:
             raise ImportError(
-                "real mode needs the anthropic package: pip install agenttrial[anthropic]"
+                "real mode needs the anthropic package: pip install anthropic"
             ) from exc
         # A stray newline or other odd character would end up in the HTTP library's
         # error message, together with the key.

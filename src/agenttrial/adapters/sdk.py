@@ -496,6 +496,7 @@ async def run_agent(
         turns=turns,
         outcome=Outcome(ended_by="agent" if error is None else "error", error=error),
         cost_usd=recorder.cost_usd(),
+        cost_simulated=recorder.cost_simulated(),
     )
 
 
@@ -531,10 +532,17 @@ def record_usage(
     input_tokens: int | None = None,
     output_tokens: int | None = None,
     cost_usd: float | None = None,
+    simulated: bool = False,
 ) -> None:
-    """Add tokens and cost to the current run. Does nothing outside a run."""
+    """Add tokens and cost to the current run. Does nothing outside a run.
+
+    Pass `simulated=True` if the cost is made up, so that it isn't read as money spent.
+    """
     recorder = current()
     if recorder is not None:
         recorder.add_usage(
-            input_tokens=input_tokens, output_tokens=output_tokens, cost_usd=cost_usd
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=cost_usd,
+            simulated=simulated,
         )

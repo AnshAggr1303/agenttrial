@@ -40,6 +40,7 @@ _NOT_IN_KEY: Any = {
     "id": True,
     "run_index": True,
     "cost_usd": True,
+    "cost_simulated": True,
     "turns": {
         "__all__": {
             "started_ms": True,
@@ -114,6 +115,7 @@ _NOT_SHOWN: Any = {
     "test_id": True,
     "run_index": True,
     "cost_usd": True,
+    "cost_simulated": True,
     "turns": {
         "__all__": {
             "started_ms": True,
@@ -132,7 +134,7 @@ _FENCE = re.compile(r"```(?:json)?[ \t]*\n(.*)\n[ \t]*```", re.DOTALL | re.IGNOR
 
 
 class AnthropicJudge:
-    """Grades with a Claude model. Needs `pip install agenttrial[anthropic]`."""
+    """Grades with a Claude model. Needs `pip install anthropic`."""
 
     def __init__(self, model: str = "claude-haiku-5-5", api_key: str | None = None) -> None:
         try:
