@@ -23,3 +23,20 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
       - run: ./scripts/verify.sh
+
+  # The oldest versions pyproject.toml allows, so that its floors stay true.
+  lowest:
+    runs-on: ubuntu-latest
+    env:
+      # For the whole job: every `uv run` syncs again and would otherwise follow uv.lock.
+      UV_RESOLUTION: lowest-direct
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+      - run: uv sync --resolution lowest-direct
+      - run: >
+          uv run --no-sync python -c "from importlib.metadata import version;
+          [print(name, version(name)) for name in ('pydantic', 'pyyaml', 'rich', 'typer')]"
+      - run: ./scripts/verify.sh

@@ -151,7 +151,7 @@ class Recorder:
     def __init__(self, run: RunInfo | None = None) -> None:
         self.run = run or RunInfo()
         self._calls: list[Call] = []
-        self._usage: list[tuple[int | None, int | None, float | None]] = []
+        self._usage: list[tuple[int | None, int | None, float | None, bool]] = []
 
     def start_call(self, name: str, args: Mapping[str, Any]) -> Call:
         """Record a call before the tool runs, so the list is in start order."""
@@ -178,10 +178,18 @@ class Recorder:
         input_tokens: int | None = None,
         output_tokens: int | None = None,
         cost_usd: float | None = None,
+        simulated: bool = False,
     ) -> None:
         """Store one usage report. An invalid value drops the whole report."""
         try:
-            report = (_token_count(input_tokens), _token_count(output_tokens), _cost(cost_usd))
+            if not isinstance(simulated, bool):
+                raise TypeError("simulated must be a bool")
+            report = (
+                _token_count(input_tokens),
+                _token_count(output_tokens),
+                _cost(cost_usd),
+                simulated,
+            )
         except Exception as exc:
             _log.warning("ignored an invalid usage report: %s", type(exc).__name__)
             return
@@ -208,6 +216,10 @@ class Recorder:
         total = sum(costs)
         # Huge costs can add up to infinity, which JSON can't hold.
         return total if math.isfinite(total) else None
+
+    def cost_simulated(self) -> bool:
+        """True if any report that carried a cost was simulated."""
+        return any(report[2] is not None and report[3] for report in list(self._usage))
 
 
 _current: ContextVar[Recorder | None] = ContextVar("agenttrial_recorder", default=None)

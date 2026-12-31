@@ -65,7 +65,7 @@ s.new[3].checks
 13. `AnthropicJudge(model="claude-haiku-5-5", api_key=None)` (any model id works): reads
     `ANTHROPIC_API_KEY` from the environment when `api_key` is None, asks the model for a
     strict JSON `{"passed": bool, "reason": str}`, and lives behind an optional extra:
-    `pip install agenttrial[anthropic]`. Importing agenttrial must not require the
+    `pip install anthropic`. Importing agenttrial must not require the
     `anthropic` package. Never log the key or full transcripts above DEBUG.
 14. At most `concurrency` judge calls at once.
 

@@ -68,8 +68,11 @@ conv = await payease_bot.run([{"role": "user", "text": "My payment failed"}])
    If the agent could not be started at all, because the event loop's thread pool is shut
    down, breaks or can't start a thread, `.run` raises `AgentRunError`: the agent did not
    crash. This includes a run that was still waiting for a thread at that moment.
-6. `agenttrial.record_usage(input_tokens=..., output_tokens=..., cost_usd=...)` adds to
-   the current run; calling it several times sums. Outside a run it is a no-op.
+6. `agenttrial.record_usage(input_tokens=..., output_tokens=..., cost_usd=...,
+   simulated=False)` adds to the current run; calling it several times sums. Outside a run
+   it is a no-op. An invalid value drops that whole report with a warning.
+   `simulated=True` says that the cost is made up: `Conversation.cost_simulated` is True if
+   any report of the run that carried a cost was simulated. Tokens alone don't set it.
 7. Recording must never break the agent: a bug in recording is logged with `logging`,
    not raised into user code. Tool results that aren't JSON-serializable are stored as
    `repr(...)`.

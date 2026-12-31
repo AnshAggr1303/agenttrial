@@ -71,6 +71,7 @@ class Conversation(_Model):
     turns: list[Turn] = Field(min_length=1)
     outcome: Outcome
     cost_usd: float | None = Field(default=None, ge=0)
+    cost_simulated: bool = False  # some of cost_usd is made up, not billed
 
     @property
     def tool_path(self) -> list[str]:
