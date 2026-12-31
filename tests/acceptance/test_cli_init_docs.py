@@ -74,11 +74,27 @@ def test_package_installs_the_program():
 # The documentation
 
 
+def code_blocks(name: str, language: str = r"\w*") -> list[str]:
+    text = (ROOT / name).read_text(encoding="utf-8")
+    return re.findall(rf"^ *```{language}\n(.*?)^ *```", text, re.DOTALL | re.MULTILINE)
+
+
+def compared(text: str) -> list[tuple[str, str]]:
+    """The agents after --old and --new, or `old:` and `new:` in a config file."""
+    # Quotes and a comment sign may stand before a reference, but not inside.
+    reference = r"[\"']?([^\s\"':]+):\w+"
+    pairs = []
+    for old, new in (("--old[ =]+", "--new[ =]+"), (r"^[# ]*old: *", r"^[# ]*new: *")):
+        found = [re.findall(side + reference, text, re.MULTILINE) for side in (old, new)]
+        pairs += zip(*found, strict=True)
+    return pairs
+
+
 def test_ci_workflow():
-    text = (ROOT / "docs" / "ci.md").read_text(encoding="utf-8")
-    blocks = re.findall(r"^```ya?ml\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
     workflows: list[dict[Any, Any]] = [
-        data for data in map(yaml.safe_load, blocks) if isinstance(data, dict) and "jobs" in data
+        data
+        for data in map(yaml.safe_load, code_blocks("docs/ci.md", "ya?ml"))
+        if isinstance(data, dict) and "jobs" in data
     ]
     assert workflows
     for workflow in workflows:
@@ -86,8 +102,35 @@ def test_ci_workflow():
         assert triggers == "pull_request" or "pull_request" in list(triggers or [])
         # It would run a stranger's code with the repository's secrets.
         assert "pull_request_target" not in str(workflow)
-        steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
-        assert any("agenttrial run" in step.get("run", "") for step in steps)
+        # Without the key, the token gets the repository's default, which may be to write.
+        assert "permissions" in workflow
+        jobs = list(workflow["jobs"].values())
+        assert "write" not in str([part.get("permissions") for part in (workflow, *jobs)])
+        steps = [step for job in jobs for step in job["steps"]]
+        assert [step.get("uses", "").split("@")[0] for step in steps].count("actions/checkout") == 1
+        commands = "\n".join(step.get("run", "") for step in steps)
+        assert "git+https://github.com/AnshAggr1303/agenttrial" in commands
+        assert "agenttrial run" in commands
+        assert compared(commands), "the command should name --old and --new"
+
+
+@pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])
+def test_docs_compare_agents_of_one_project(name: str):
+    for block in code_blocks(name):
+        assert block.count("actions/checkout@") <= 1
+        assert "git worktree" not in block
+        for old, new in compared(block):
+            assert Path(old).parent == Path(new).parent, block
+
+
+@pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])
+def test_docs_say_that_two_checkouts_are_not_supported(name: str):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    paragraphs = [" ".join(part.split()) for part in re.split(r"\n\s*\n", text)]
+    link = re.compile(r"https://github\.com/AnshAggr1303/agenttrial/issues/24\b")
+    [said] = [part for part in paragraphs if link.search(part)]
+    assert "two checkouts" in said.lower()
+    assert re.search(r"(n't|n\u2019t| not) supported yet", said)
 
 
 def test_readme_shows_real_output(cli: Cli):
