@@ -12,8 +12,8 @@ The report holds no conversation text: no inputs, replies, tool arguments, tool 
 error messages. It does hold test ids, tool names, version strings and your settings.
 Values of environment variables that look like keys (a name with `API_KEY` or `APIKEY`, or
 ending in `_KEY`, `_TOKEN`, `_SECRET` or `PASSWORD`; at least 6 characters) are replaced by
-`[redacted]`. Other secrets are not recognised. The rest of the run directory **does** hold
-the conversations.
+`[redacted]`. Other secrets are not recognised. The other files of the run directory
+(`results.json`, the conversations) do hold the conversations and are not redacted.
 
 ## Version
 

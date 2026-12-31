@@ -108,8 +108,14 @@ By default each test runs 20 times per version, and `RUN_MORE` is still common a
 
 What the command line doesn't handle yet:
 
-- **Comparing two checkouts** (`old/agent.py`, `new/agent.py`): imports made late, inside a
-  function, can fail. Old and new also need different `version=` strings.
+- **Comparing two checkouts** (`old/agent.py`, `new/agent.py`): each side gets its own project
+  modules, also through `sys.path` changes made while `agent.py` loads. Imports made during a
+  run can fail, or trigger a warning if the function changes `sys.path` itself. If both load
+  one file of a checkout, say through `PYTHONPATH`, the command refuses to run. Installed
+  packages are shared. Old and new also need different `version=` strings.
+- **Ctrl+C with an async agent that blocks the event loop**, e.g. with `time.sleep`: the first
+  one waits until the runs already queued have had their turn. A second one ends the process
+  at once.
 - **A timed-out agent** that ignores cancellation or blocks a thread can keep the process from
   exiting after a normal run.
 

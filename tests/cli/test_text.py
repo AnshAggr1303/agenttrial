@@ -19,3 +19,8 @@ def test_clean_escapes_before_it_cuts():
     assert clean("a\nb\x1bc") == "a\\nb\\x1bc"
     assert clean("abcdef", 4) == "abc\u2026"
     assert clean("abcdef", None) == "abcdef"
+
+
+def test_clean_redacts(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SOME_API_KEY", "value-123456")
+    assert clean("got value-123456") == "got [redacted]"

@@ -70,10 +70,15 @@ equal versions the command stops with exit code 2 before any run.
 
 ## Two checkouts, one environment
 
-`old/` and `new/` each import their own modules from the directory of `agent.py`. Imports made
-late, inside a function, can fail. Installed packages are shared by both versions, so don't
-`pip install` the project that holds your agent: both sides could then run the same code. If
-the pull request changes the dependencies, both versions get the ones you install.
+`old/` and `new/` each import their own project modules, also those they find through
+`sys.path` changes made while `agent.py` loads. Imports made during a run, inside a function,
+can fail. If the function changes `sys.path` itself they may work, and you get a warning:
+both versions may then have used the same code. If both load one file of a checkout, say
+because `PYTHONPATH` names it, the command stops with exit code 2 before any run.
+
+Installed packages are shared by both versions, so don't `pip install` the project that holds
+your agent: both sides could then run the same code. If the pull request changes the
+dependencies, both versions get the ones you install.
 
 ## Exit codes
 

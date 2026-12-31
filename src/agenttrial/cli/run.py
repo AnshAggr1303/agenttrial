@@ -9,7 +9,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
@@ -20,10 +20,10 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, T
 
 from agenttrial.adapters.recorder import clean_text
 from agenttrial.adapters.sdk import AgentRun
-from agenttrial.cli.agents import load_agents
+from agenttrial.cli.agents import loaded_agents
 from agenttrial.cli.config import Settings
 from agenttrial.cli.report import Report, build_report, save_report
-from agenttrial.cli.text import CliError
+from agenttrial.cli.text import CliError, clean
 from agenttrial.diff import diff_paths
 from agenttrial.evals import AnthropicJudge, Judge, JudgeResult, ScoreReport, score_results
 from agenttrial.format import Conversation
@@ -80,10 +80,15 @@ class Job:
     judge: _Judge | None
     out_dir: Path  # absolute: an agent may change the current directory
     cache_dir: Path
+    late_imports: Callable[[], list[str]]
 
 
-def prepare(settings: Settings, bases: dict[str, Path]) -> Job:
-    """Load and check everything, before the first agent call costs anything."""
+@contextlib.contextmanager
+def prepare(settings: Settings, bases: dict[str, Path]) -> Iterator[Job]:
+    """Load and check everything, before the first agent call costs anything.
+
+    The agents' modules are kept apart until the block ends.
+    """
     missing = [side for side in ("old", "new") if getattr(settings, side) is None]
     if missing:
         flags = " and ".join(f"--{side}" for side in missing)
@@ -95,10 +100,23 @@ def prepare(settings: Settings, bases: dict[str, Path]) -> Job:
         suite = suite.model_copy(update={"tests": cases})
     judge = _judge(settings.judge)
     out_dir, cache_dir = Path(settings.out_dir).absolute(), Path(_CACHE).absolute()
-    old, new = load_agents(settings.old, settings.new, old_base=bases["old"], new_base=bases["new"])
-    if clean_text(old.version) == clean_text(new.version):
-        raise CliError(f"old and new need different versions, both are {old.version!r}")
-    return Job(settings, suite, old, new, judge, out_dir, cache_dir)
+    with loaded_agents(
+        settings.old, settings.new, old_base=bases["old"], new_base=bases["new"]
+    ) as agents:
+        old, new = agents.old, agents.new
+        if clean_text(old.version) == clean_text(new.version):
+            raise CliError(f"old and new need different versions, both are {old.version!r}")
+        yield Job(settings, suite, old, new, judge, out_dir, cache_dir, agents.late_imports)
+
+
+def _warn_of_late_imports(job: Job) -> None:
+    names = job.late_imports()
+    if names:
+        print(
+            f"warning: {clean(', '.join(names), 500)}: first imported during the runs, from "
+            "inside a checkout. Old and new may have used the same code.",
+            file=sys.stderr,
+        )
 
 
 class _Interrupt:
@@ -218,6 +236,7 @@ async def _pipeline(job: Job, quiet: bool, finish: Callable[[Report], None]) -> 
     interrupt = _Interrupt(job, quiet)
     interrupt.install()
     results = await _runs(job, interrupt, quiet)
+    _warn_of_late_imports(job)  # before judging, which imports on its own
     scores = await _scores(job, results, interrupt)
     settings = job.settings
     verdict = decide(

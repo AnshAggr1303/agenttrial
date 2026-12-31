@@ -1,11 +1,15 @@
 """What the acceptance tests leave open about the report and its output."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from agenttrial.cli import app
+from agenttrial.cli.report import load_report
 
 AGENTS = """\
 import agenttrial
@@ -47,8 +51,6 @@ class AsyncAnthropic:
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    import sys
-
     (tmp_path / "cli_unit_agents.py").write_text(AGENTS)
     (tmp_path / "tests.yaml").write_text(SUITE)
     (tmp_path / "anthropic.py").write_text(JUDGE)
@@ -92,3 +94,28 @@ def test_unwritable_json_path_prints_no_exit_reason(command: str, project: Path)
     assert done.exit_code == 2, done.stdout
     assert "exit " not in done.stdout
     assert "no-such-dir" in done.stderr
+
+
+def test_load_report_redacts(project: Path, monkeypatch: pytest.MonkeyPatch):
+    source = AGENTS.replace('version="one"', 'version="value-123456"')
+    (project / "cli_unit_agents.py").write_text(source)
+    run()
+    (saved,) = (project / ".agenttrial" / "runs").iterdir()
+    # The file was written before this value counted as a key.
+    assert "value-123456" in (saved / "report.json").read_text()
+    monkeypatch.setenv("SOME_API_KEY", "value-123456")
+    assert load_report(str(saved)).old_version == "[redacted]"
+
+
+@pytest.mark.parametrize("args", [(), ("--json", "-")], ids=["table", "json"])
+def test_closed_stdout_is_exit_2_without_a_message(args: tuple[str, ...], project: Path):
+    command = [sys.executable, "-c", "from agenttrial.cli import app; app()", "run", *args]
+    command += ["--old", "cli_unit_agents.py:old", "--new", "cli_unit_agents.py:new"]
+    (project / "tests.yaml").write_text(SUITE.replace("judge: Is polite, ", ""))
+    read, write = os.pipe()
+    os.close(read)  # as in `agenttrial run | true`
+    try:
+        done = subprocess.run(command, stdout=write, stderr=subprocess.PIPE, timeout=60)
+    finally:
+        os.close(write)
+    assert (done.returncode, done.stderr) == (2, b"")

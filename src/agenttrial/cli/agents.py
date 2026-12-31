@@ -1,21 +1,46 @@
 """Find the old and the new agent from `path/to/file.py:attr` or `package.module:attr`.
 
-The two may come from two checkouts of one project, where every module has the same
-name. Python keeps modules by name in sys.modules, so without care the new agent would
-get the old one's `tools` or `prompts`, and we would silently compare a version with
-itself. So when the directories differ, the modules that came from them are forgotten
-before and after each load, and neither directory stays in sys.path: a late import may
-fail, but it can't return the other version's module. Each agent keeps its own modules,
-because its globals still point at them.
+The two usually come from two checkouts of one project, where every module has the same
+name. Python keeps modules by name, so without care the new agent would get the old one's
+`prompts`, and we would silently compare a version with itself.
+
+A checkout is an agent's file path without the ending both share (old/bots/agent.py and
+new/bots/agent.py: old/ and new/). If the file names differ, it is the path up to the
+first part that differs.
+
+Guaranteed, unless both references name the same file (which is then loaded once, as is):
+
+- Each agent is imported from the same sys.modules and sys.path. Modules it loads that
+  are not installed or standard library are dropped again, and so are its changes to
+  sys.path. Modules of the checkouts that were loaded before are hidden from both.
+- If both agents still loaded the same such file of a checkout, say through PYTHONPATH,
+  the command is refused before any call.
+- A module of a checkout that is first imported during the runs is warned about.
+- Afterwards sys.modules and sys.path are as before, apart from new installed modules.
+
+Not guaranteed:
+
+- Imports during the runs may fail, because sys.path no longer holds what `agent.py` added.
+- Installed packages and the standard library are shared, with everything they hold,
+  such as a registry that both agents add to. So are environment variables, the current
+  directory and import hooks.
+- Code from outside both checkouts may be shared, rightly or not: a third copy of the
+  project in PYTHONPATH, or a module the calling process had loaded.
+- Only modules in sys.modules with a file are seen: not code that is run with `exec`,
+  nor a module that an agent makes itself and keeps in sys.modules.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib
 import importlib.util
 import os
 import sys
+import sysconfig
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
@@ -24,24 +49,52 @@ from agenttrial.cli.config import is_file
 from agenttrial.cli.text import CliError
 
 
-def load_agents(old: str, new: str, *, old_base: Path, new_base: Path) -> tuple[AgentRun, AgentRun]:
-    """Import both agents. `*_base` is where a module name is looked up."""
+@dataclass
+class Agents:
+    old: AgentRun
+    new: AgentRun
+    # The checkouts' modules that were imported since loading.
+    late_imports: Callable[[], list[str]]
+
+
+@contextlib.contextmanager
+def loaded_agents(old: str, new: str, *, old_base: Path, new_base: Path) -> Iterator[Agents]:
+    """Both agents, kept apart while in use. `*_base` is where a module name is looked up."""
     refs = [(old, *_split(old, old_base)), (new, *_split(new, new_base))]
-    directories = [directory for *_, directory in refs]
-    isolate = directories[0] != directories[1]
-    files: dict[Path, ModuleType] = {}  # one file named twice is run once
-    agents = []
-    for (reference, module, attr, directory), other in zip(
-        refs, reversed(directories), strict=True
-    ):
+    old_file, new_file = (_file_of(module, directory) for _, module, _, directory in refs)
+    isolate = old_file != new_file
+    modules = _Modules(_checkouts(old_file, new_file) if isolate else ())
+    outer, outer_path = dict(sys.modules), list(sys.path)
+    hidden: list[tuple[ModuleType, str, object]] = []
+    try:
+        hidden = _drop([name for name, module in outer.items() if modules.inside(module)])
+        files: dict[Path, ModuleType] = {}  # one file named twice is run once
+        agents: list[AgentRun] = []
+        loads: list[dict[str, list[Path]]] = []
+        for reference, module, attr, directory in refs:
+            before, path = dict(sys.modules), list(sys.path)
+            agents.append(_load(reference, module, attr, directory, files))
+            if isolate:
+                loaded = modules.new_since(before)  # while sys.path is still the agent's
+                loads.append(loaded)
+                _drop(loaded)
+                sys.modules.update({name: before[name] for name in loaded if name in before})
+                sys.path[:] = path
         if isolate:
-            _forget_modules(directories)
-            _forget_paths([other], keep=directory)
-        agents.append(_load(reference, module, attr, directory, files))
-    if isolate:
-        _forget_modules(directories)
-        _forget_paths(directories)
-    return agents[0], agents[1]
+            _refuse_shared(modules, *loads)
+        start = dict(sys.modules)
+
+        def late_imports() -> list[str]:
+            new = modules.new_since(start)
+            return sorted(n for n, found in new.items() if any(map(modules.holds, found)))
+
+        yield Agents(agents[0], agents[1], late_imports)
+    finally:
+        _drop(modules.new_since(outer))
+        sys.modules.update(outer)
+        for package, child, submodule in hidden:
+            setattr(package, child, submodule)
+        sys.path[:] = outer_path
 
 
 def _split(reference: str, base: Path) -> tuple[Path | str, str, Path]:
@@ -56,6 +109,133 @@ def _split(reference: str, base: Path) -> tuple[Path | str, str, Path]:
         file = Path(os.path.realpath(module))
         return file, attr, file.parent
     return module, attr, Path(os.path.realpath(base))
+
+
+def _file_of(module: Path | str, directory: Path) -> Path:
+    """The file a reference names, found without importing anything."""
+    if isinstance(module, Path):
+        return module
+    *packages, last = parts = module.split(".")
+    for root in (directory, *map(Path, sys.path)):
+        for file in (root.joinpath(*parts, "__init__.py"), root.joinpath(*packages, f"{last}.py")):
+            if file.is_file():
+                return Path(os.path.realpath(file))
+    return directory.joinpath(*packages, f"{last}.py")  # it will not import, or has no file
+
+
+def _checkouts(old: Path, new: Path) -> tuple[Path, ...]:
+    """The two different files without their common ending, see the module's docstring."""
+    a, b = old.parts, new.parts
+    if old.name == new.name:
+        ending = _same_start(a[::-1], b[::-1])
+        return Path(*a[:-ending]), Path(*b[:-ending])
+    start = _same_start(a, b) + 1
+    return Path(*a[:start]), Path(*b[:start])
+
+
+def _same_start(a: tuple[str, ...], b: tuple[str, ...]) -> int:
+    """How many parts are equal from the start."""
+    pairs = enumerate(zip(a, b, strict=False))
+    return next((i for i, (x, y) in pairs if x != y), min(len(a), len(b)))
+
+
+class _Modules:
+    """Tells which modules are the checkouts' or anyone's own, not installed ones."""
+
+    def __init__(self, checkouts: tuple[Path, ...]) -> None:
+        self._checkouts = checkouts
+        self._seen: dict[str, Path | None] = {}  # resolving is slow
+        prefixes = (sys.prefix, sys.base_prefix, sys.exec_prefix)
+        stdlib = (sysconfig.get_path("stdlib"), sysconfig.get_path("platstdlib"))
+        roots = [Path(os.path.realpath(root)) for root in (*prefixes, *stdlib)]
+        # A prefix that holds a whole checkout says nothing about its files.
+        self._installed = [
+            root for root in roots if not any(c.is_relative_to(root) for c in checkouts)
+        ]
+
+    def _own(self, location: str) -> Path | None:
+        """The resolved location, or None if it is installed, also in a .venv inside."""
+        if location not in self._seen:
+            path = Path(os.path.realpath(location))
+            installed = {"site-packages", "dist-packages"} & set(path.parts) or any(
+                path.is_relative_to(root) for root in self._installed
+            )
+            self._seen[location] = None if installed else path
+        return self._seen[location]
+
+    def holds(self, path: Path) -> bool:
+        return any(path.is_relative_to(checkout) for checkout in self._checkouts)
+
+    def inside(self, module: object) -> bool:
+        return any(map(self.holds, self._paths(_locations(module))))
+
+    def _paths(self, locations: list[str]) -> list[Path]:
+        return [path for path in map(self._own, locations) if path is not None]
+
+    def new_since(self, before: Mapping[str, object]) -> dict[str, list[Path]]:
+        """The modules loaded since then that are not installed, and where they are."""
+        found: dict[str, list[Path]] = {}
+        for name, module in list(sys.modules.items()):
+            if before.get(name, before) is module or _ours(name):
+                continue
+            locations = _locations(module)
+            paths = self._paths(locations)
+            # Without a location it is kept, unless it is an object that a module
+            # put in its own place.
+            replaced = "." not in name and not isinstance(module, ModuleType | None)
+            if paths or (replaced and not locations):
+                found[name] = paths
+        return found
+
+
+def _ours(name: str) -> bool:
+    return name in ("__main__", "__mp_main__") or name.partition(".")[0] == "agenttrial"
+
+
+def _locations(module: object) -> list[str]:
+    try:
+        file = getattr(module, "__file__", None)
+        # A package without __init__.py only has a __path__.
+        found = [file] if file else list(getattr(module, "__path__", []))
+        return [location for location in found if isinstance(location, str)]
+    except Exception:  # an odd module object
+        return []
+
+
+def _drop(names: Iterable[str]) -> list[tuple[ModuleType, str, object]]:
+    """Forget these modules. Returns the attributes removed from packages that stay."""
+    dropped = {name: sys.modules.pop(name) for name in names if not _ours(name)}
+    removed: list[tuple[ModuleType, str, object]] = []
+    for name, module in dropped.items():
+        parent, _, child = name.rpartition(".")
+        package = sys.modules.get(parent)
+        # `from package import child` would still find it there. A dropped package
+        # keeps its attributes: the agent that loaded it uses them.
+        if package is not None and vars(package).get(child) is module:
+            delattr(package, child)
+            removed.append((package, child, module))
+    return removed
+
+
+def _refuse_shared(
+    modules: _Modules, old: dict[str, list[Path]], new: dict[str, list[Path]]
+) -> None:
+    """Refuse if both agents loaded one file of a checkout, under any name."""
+    before = {path for paths in old.values() for path in paths if path.is_file()}
+    shared = {
+        name: path
+        for name, paths in new.items()
+        for path in paths
+        if path in before and modules.holds(path)
+    }
+    if not shared:
+        return
+    name, path = max(shared.items(), key=lambda item: item[0].count("."))
+    more = f" and {len(shared) - 1} more" if len(shared) > 1 else ""
+    raise CliError(
+        f"old and new both loaded the module {name!r} from {path}{more}, so a version would "
+        "be compared with itself. Check PYTHONPATH and what the agents add to sys.path."
+    )
 
 
 def _load(
@@ -109,44 +289,3 @@ def _import_file(file: Path) -> ModuleType:
 
 def _source(module: ModuleType) -> str:
     return os.path.realpath(getattr(module, "__file__", None) or "")
-
-
-def _installed(path: Path, directories: list[Path]) -> bool:
-    """True for the standard library and installed packages, also in a .venv inside."""
-    if {"site-packages", "dist-packages"} & set(path.parts):
-        return True
-    for prefix in (sys.prefix, sys.base_prefix, sys.exec_prefix):
-        root = Path(os.path.realpath(prefix))
-        # A prefix that holds the whole checkout says nothing about its files.
-        if path.is_relative_to(root) and not any(d.is_relative_to(root) for d in directories):
-            return True
-    return False
-
-
-def _comes_from(location: str, directories: list[Path]) -> bool:
-    path = Path(os.path.realpath(location or "."))
-    return any(path.is_relative_to(d) for d in directories) and not _installed(path, directories)
-
-
-def _forget_modules(directories: list[Path]) -> None:
-    for name, module in list(sys.modules.items()):
-        if name == "__main__" or name.partition(".")[0] == "agenttrial":
-            continue
-        try:
-            file = getattr(module, "__file__", None)
-            # A package without __init__.py only has a __path__.
-            locations = [file] if file else list(getattr(module, "__path__", []))
-            found = any(_comes_from(location, directories) for location in locations)
-        except Exception:  # an odd module object: not from a checkout
-            continue
-        if found:
-            del sys.modules[name]
-
-
-def _forget_paths(directories: list[Path], *, keep: Path | None = None) -> None:
-    def stays(entry: str) -> bool:
-        if keep is not None and Path(os.path.realpath(entry or ".")).is_relative_to(keep):
-            return True
-        return not _comes_from(entry, directories)
-
-    sys.path[:] = [entry for entry in sys.path if stays(entry)]

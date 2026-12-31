@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -32,14 +33,28 @@ def _exit_with(body: Callable[[], int]) -> NoReturn:
     """Run a command. Any failure of ours is 2: Python's 1 would look like a regression."""
     try:
         code = body()
+        sys.stdout.flush()  # here, where a closed pipe is still ours to handle
     except (CliError, SuiteError) as exc:
         code = _fail(str(exc))
     except KeyboardInterrupt:
         typer.echo("interrupted", err=True)
         code = 130
     except BaseException as exc:
-        code = _fail(f"{type(exc).__name__}: {exc}", one_line=True)
+        # A closed stdout, as in `agenttrial run | true`. rich makes it a SystemExit.
+        if isinstance(exc, BrokenPipeError) or isinstance(exc.__context__, BrokenPipeError):
+            _discard_stdout()
+            code = 2
+        else:
+            code = _fail(f"{type(exc).__name__}: {exc}", one_line=True)
     raise typer.Exit(code)
+
+
+def _discard_stdout() -> None:
+    """Nobody reads it: keep Python's flush at exit from complaining."""
+    with contextlib.suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
 
 
 def _fail(message: str, *, one_line: bool = False) -> int:
@@ -133,12 +148,12 @@ def run(
             settings, bases = load_settings(config, given)
             # Resolved now: an agent may change the current directory.
             json_file = None if json_to in (None, "-") else Path(json_to).absolute()
-            job = prepare(settings, bases)
 
             def finish(report: Report) -> None:
                 _show(report, details=details, json_to=json_to, json_file=json_file, stdout=stdout)
 
-            return execute(job, quiet=quiet, finish=finish).exit_code
+            with prepare(settings, bases) as job:
+                return execute(job, quiet=quiet, finish=finish).exit_code
 
     _exit_with(body)
 

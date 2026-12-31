@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agenttrial.cli.agents import load_agents
+from agenttrial.cli.agents import loaded_agents
 
 AGENT = """\
 import agenttrial
@@ -38,8 +38,9 @@ def checkout(root: Path, name: str, imports: str, files: dict[str, str]) -> str:
 
 def load(tmp_path: Path, imports: str, files: dict[str, str]) -> list[str]:
     old, new = (checkout(tmp_path, name, imports, files) for name in ("base", "head"))
-    agents = load_agents(old, new, old_base=tmp_path, new_base=tmp_path)
-    return [agent.__wrapped__.__globals__["ANSWER"] for agent in agents]  # type: ignore[attr-defined]
+    with loaded_agents(old, new, old_base=tmp_path, new_base=tmp_path) as found:
+        agents = found.old, found.new
+        return [agent.__wrapped__.__globals__["ANSWER"] for agent in agents]  # type: ignore[attr-defined]
 
 
 def test_package_without_init(tmp_path: Path):
@@ -69,13 +70,9 @@ def test_installed_packages_inside_a_checkout_are_left_alone(tmp_path: Path):
 
 def test_file_named_like_a_standard_module(tmp_path: Path):
     (tmp_path / "json.py").write_text(AGENT.format(imports="ANSWER = 1", name="one"))
-    agent, same = load_agents(
-        f"{tmp_path / 'json.py'}:bot",
-        f"{tmp_path / 'json.py'}:bot",
-        old_base=tmp_path,
-        new_base=tmp_path,
-    )
-    assert agent is same
+    reference = f"{tmp_path / 'json.py'}:bot"
+    with loaded_agents(reference, reference, old_base=tmp_path, new_base=tmp_path) as found:
+        assert found.old is found.new
     import json
 
     assert not hasattr(json, "bot")
