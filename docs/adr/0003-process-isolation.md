@@ -1,6 +1,6 @@
 # ADR-0003: One process per version
 
-**Status:** Proposed · **Date:** 2026-12-31
+**Status:** Accepted · **Date:** 2027-01-01
 
 ## Context
 A pull request is naturally compared as two checkouts (`old/agent.py:bot` against
@@ -11,7 +11,9 @@ gave wrong verdicts ([issue #24](https://github.com/AnshAggr1303/agenttrial/issu
 ## Decision
 `agenttrial run` starts two child processes, one for old and one for new. They only load
 the agent and make runs. The parent never imports agent code and does everything else.
-It does this for two agents in one project too: one code path, and no guessing.
+It does this for two agents in one project too, also in one file: one code path, and no
+guessing. The parent stays the scheduler: interleaving, the global concurrency and the budget
+live there, and a child only executes the runs it is given.
 
 ### What each process has
 - **Modules and `sys.path`:** its own, so relative `PYTHONPATH` entries also resolve in its
@@ -124,12 +126,14 @@ The CLI's module unloading and its two-checkout refusal go away, and `docs/ci.md
 checkouts again. We now own a small protocol and process cleanup, and debuggers need to
 follow child processes. Verdict rules and stored formats don't change.
 
-## Open questions
-| Question | Recommendation |
-| --- | --- |
-| Also use children for two agents in one project? | Yes, one path to test. |
-| Restart a dead child and count its runs as errors? | No, stop. Revisit if users ask. |
-| A copy without `.git` or `pyproject.toml` inside the project counts as that project, and shares its directory. Enough to print it? | Yes, with `--old-dir`/`--new-dir`, and say so in `docs/ci.md`. |
-| Allow an override for the shared-file refusal? | Not until a real case needs it. |
-| Windows Job Object in the first version? | No, a follow-up; document the gap. |
-| A separate Python environment per checkout, for differing dependencies? | Later. |
+## Settled questions
+- Two agents in one project, also in one file, run in two children as well. They no longer
+  share caches or rate limiters.
+- What an agent prints goes to stderr, as stdout carries the protocol.
+- After Ctrl+C agents get 4 seconds to clean up in the CLI, so that it ends within 5.
+  `run_suite` keeps its 5 seconds (spec 004, rule 8).
+- A dead child stops the command; it is not restarted.
+- A copy without `.git` or `pyproject.toml` inside the project counts as that project. The
+  directories are printed, `--old-dir` and `--new-dir` override them, and `docs/ci.md` says so.
+- There is no override for the shared-file refusal until a real case needs it.
+- Later: a Windows Job Object, and a separate Python environment per checkout.
