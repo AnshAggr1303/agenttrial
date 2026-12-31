@@ -26,6 +26,8 @@ from agenttrial.format import Conversation
 from agenttrial.runner.runner import Version
 
 SIDES = ("old", "new")
+# A file that never returns while loading must not hang a CI job (ADR-0003).
+_LOAD_S = 300
 # How long agents and exit hooks get to finish, at the end and after Ctrl+C.
 _GRACE_S = 4
 # Silence this much longer than a run may take means a blocked event loop.
@@ -263,10 +265,21 @@ class Versions:
             for task in late:
                 task.cancel()
 
+    def _check_loading(self) -> None:
+        late = [process.side for process in self._processes if not process.ready.done()]
+        if not late:
+            return
+        which = f"{' and '.join(late)} version{'s' if len(late) > 1 else ''}"
+        # Failing ends `load`; leaving the context then kills both with their subprocesses.
+        self._fail(f"loading the {which} did not finish within {_LOAD_S:g} s")
+
     async def _watchdog(self) -> None:
         limit = self._run_timeout_s + _SILENCE_S
+        load_deadline = time.monotonic() + _LOAD_S
         while True:
             await asyncio.sleep(_WATCH_S)
+            if time.monotonic() > load_deadline:
+                self._check_loading()
             for process in self._processes:
                 if not process.runs or self._deadline is not None:
                     continue

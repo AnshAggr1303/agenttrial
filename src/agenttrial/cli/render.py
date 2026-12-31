@@ -30,6 +30,8 @@ _UNLIMITED = 100_000
 
 
 def print_report(report: Report, *, details: bool) -> None:
+    if sys.stdout is None:  # closed, as with `>&-`: the exit code still tells
+        return
     terminal = sys.stdout.isatty()
     console = Console(
         file=sys.stdout,

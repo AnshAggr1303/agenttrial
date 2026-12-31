@@ -39,7 +39,8 @@ def _exit_with(body: Callable[[], int]) -> NoReturn:
     with forgetting_keys():
         try:
             code = body()
-            sys.stdout.flush()  # here, where a closed pipe is still ours to handle
+            if sys.stdout is not None:  # None if it was closed from the start
+                sys.stdout.flush()  # here, where a closed pipe is still ours to handle
         except (CliError, SuiteError) as exc:
             code = _fail(str(exc))
         except KeyboardInterrupt:
