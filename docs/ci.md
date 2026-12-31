@@ -113,6 +113,10 @@ The last case happens when your project itself is installed: both versions would
 installed copy, not the checkouts. So don't run `pip install .` or `pip install -e .` in the
 workflow. Install only the dependencies.
 
+A library of your own that is installed in editable mode (`pip install -e ../shared`) counts as
+not installed, as its files are outside `site-packages`. If both versions load it, the command
+refuses that too. Install it normally instead.
+
 ## Make sure the versions are really different
 
 Each version has its own process. A module-level setting, an environment variable or a change
