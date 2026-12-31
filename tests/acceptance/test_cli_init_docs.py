@@ -115,12 +115,12 @@ def test_ci_workflow():
 
 
 @pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])
-def test_docs_compare_agents_of_one_project(name: str):
+def test_docs_compare_agents_of_one_file(name: str):
     for block in code_blocks(name):
         assert block.count("actions/checkout@") <= 1
         assert "git worktree" not in block
         for old, new in compared(block):
-            assert Path(old).parent == Path(new).parent, block
+            assert old == new, block
 
 
 @pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])
@@ -131,6 +131,28 @@ def test_docs_say_that_two_checkouts_are_not_supported(name: str):
     [said] = [part for part in paragraphs if link.search(part)]
     assert "two checkouts" in said.lower()
     assert re.search(r"(n't|n\u2019t| not) supported yet", said)
+
+
+def test_readme_has_no_rules_for_two_files():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert not re.search(r"two files of one|\*\*two files\*\*|sys\.path", text, re.IGNORECASE)
+
+
+@pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])
+def test_docs_say_how_versions_can_be_the_same_by_mistake(name: str):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    lead = r"^(?:#+ |[-*] )?(?:\*\*)?Make sure the versions are really different\b"
+    # Up to the next heading.
+    [note] = re.findall(rf"{lead}(.*?)(?=^#|\Z)", text, re.DOTALL | re.MULTILINE)
+    assert "module-level" in note
+    assert "warn" in note.lower()
+
+
+def test_ci_guide_says_when_max_cost_works():
+    text = (ROOT / "docs" / "ci.md").read_text(encoding="utf-8")
+    paragraphs = [" ".join(part.split()) for part in re.split(r"\n\s*\n", text)]
+    said = [part for part in paragraphs if "--max-cost" in part and "record_usage" in part]
+    assert any(re.search(r"only works|no effect|does nothing", part) for part in said), said
 
 
 def test_readme_shows_real_output(cli: Cli):

@@ -95,6 +95,11 @@ class AsyncAnthropic:
         return SimpleNamespace(stop_reason="end_turn", content=[part])
 """
 
+IDENTICAL = (
+    "warning: old and new behaved identically in every run. Check they really differ "
+    "(shared settings or imports?)"
+)
+
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _BOX = re.compile("[\u2500-\u257f|]")
 
@@ -572,3 +577,4 @@ def test_payease_demo(cli: Cli, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
     again = cli("report", folder, code=1)
     assert again.out == done.out
+    assert again.err == ""

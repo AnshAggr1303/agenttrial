@@ -49,9 +49,9 @@ def test_paths_are_relative_to_where_they_are_written(cli: Cli):
     assert row(done.out, "hard")
     done = cli("run", "--config", "project/agenttrial.yaml", "--out-dir", "results")
     assert (cli.cwd / saved_dir(done.out)).resolve().parent == cli.cwd / "results"
-    cli.write("project/agents.py", agent_source(old="return 'bad'"))
-    done = cli("run", "--config", "project/agenttrial.yaml", "--old", "project/agents.py:old")
-    assert " 0/5 0/5 " in row(done.out, "in_project")
+    cli.write("project/agenttrial.yaml", config.replace("old: bot.py", "old: nowhere.py"))
+    done = cli("run", "--config", "project/agenttrial.yaml", "--old", "project/bot.py:old")
+    assert " 5/5 0/5 " in row(done.out, "in_project")
 
 
 def test_runs_override_every_test(cli: Cli):

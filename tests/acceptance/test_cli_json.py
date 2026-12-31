@@ -44,6 +44,7 @@ TOP = [
     "settings",
     "counts",
     "tests",
+    "identical_behavior",
     "cost",
     "judge",
     "exit_code",
@@ -84,6 +85,7 @@ def test_report_matches_the_library(cli: Cli):
     assert report["agenttrial_version"] == agenttrial.__version__
     assert (report["old_version"], report["new_version"]) == ("one", "two")
     assert (report["interrupted"], report["stopped_reason"]) == (False, None)
+    assert report["identical_behavior"] is False
     assert report["exit_code"] == 1
     assert "REGRESSION" in report["exit_reason"]
     assert {label: n for label, n in report["counts"].items() if n} == {
@@ -207,6 +209,8 @@ def test_documented_example_has_the_keys_of_a_real_report(cli: Cli):
     example = json.loads(found[1])
     done = cli("run", "--config", DEMO / "agenttrial.yaml", "--out-dir", "runs", "--json", "-")
     assert_same_keys(example, json.loads(done.out))
+    assert example["identical_behavior"] is json.loads(done.out)["identical_behavior"] is False
+    assert re.search(r"^\| `identical_behavior` \|", text, re.MULTILINE), "not in the table"
 
 
 # agenttrial report

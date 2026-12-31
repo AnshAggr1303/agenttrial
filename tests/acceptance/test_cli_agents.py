@@ -1,19 +1,24 @@
 """Acceptance tests for spec 008, rule 1: finding the old and the new agent.
 
-Both must come from one directory: comparing two checkouts is refused until each version runs
-in a process of its own (#24).
+Both must be in one file until each version runs in a process of its own (#24). That file is
+plain Python: it is loaded once, and may import the agents from anywhere.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
+from importlib.machinery import ModuleSpec
+from importlib.util import spec_from_loader
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from test_cli_run import (
+    IDENTICAL,
     NEW,
     OLD,
     Cli,
@@ -101,7 +106,7 @@ BROKEN = {
     "raises.py": "raise RuntimeError('no database')",
     "syntax.py": "def (",
     "needs.py": "import a_missing_package",
-    "things.py": "def plain(messages): return 'hi'\nTEXT = 'hi'\nNOTHING = None",
+    "things.py": agent_source() + "\ndef plain(messages): return 'hi'\nTEXT = 'hi'\nNOTHING = None",
 }
 
 
@@ -132,8 +137,12 @@ BROKEN = {
 def test_bad_reference(side: str, reference: str, says: tuple[str, ...], cli: Cli):
     for name, text in BROKEN.items():
         cli.write(name, text)
-    good = {"old": "agents.py:old", "new": "agents.py:new", side: reference}
-    cli.refused("run", "--old", good["old"], "--new", good["new"], says=says)
+    # The other one is in the same file, unless that is missing.
+    file = f"{reference.partition(':')[0].removesuffix('.py')}.py"
+    file = file if file in BROKEN else "agents.py"
+    given = {"old": f"{file}:old", "new": f"{file}:new", side: reference}
+    done = cli.refused("run", "--old", given["old"], "--new", given["new"], says=says)
+    assert "#24" not in done.err
 
 
 @pytest.mark.parametrize("missing", ["old", "new"])
@@ -192,15 +201,6 @@ def write_agents(
     cli.write(file, source)
 
 
-def write_two(
-    cli: Cli, old: str = "", new: str = "", *, answer: str = "'good'", inside: str = "pass"
-) -> tuple[str, str]:
-    """old.py and new.py in one directory, which run this code while they load."""
-    write_agents(cli, "old.py", old, inside=inside, old=answer)
-    write_agents(cli, "new.py", new, inside=inside, new=answer)
-    return "old.py:old", "new.py:new"
-
-
 def compare(cli: Cli, old: str, new: str, *args: object, runs: int = 6) -> Result:
     suite = cli.write("tests.yaml", ONE_TEST)
     where = ("--suite", suite, "--out-dir", cli.cwd / "runs", "--runs", runs)
@@ -218,14 +218,14 @@ def assert_right_verdict(done: Result, old: str = "good", new: str = "BROKEN") -
 
 
 def assert_both_good(done: Result, cli: Cli) -> None:
-    """Two equivalent agents: no error, no warning and nothing that looks like a change."""
+    """Two equivalent agents: nothing on stderr but the note that they are."""
     assert done.code == 0, done
     assert replies(cli, done.out) == ({"good"}, {"good"})
     assert row(done.out, "hard").startswith("hard RUN_MORE 6/6 6/6 0 pts")
-    assert done.err == ""
+    assert squash(done.err) == squash(IDENTICAL)
 
 
-# Two checkouts
+# Two files: refused
 
 TWO_CHECKOUTS = (
     "Comparing two checkouts isn't supported yet (#24). Put both versions in one project, "
@@ -330,13 +330,101 @@ def test_refused_when_a_module_is_found_through_the_path(
     assert_nothing_loaded(cli)
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("bots/first.py", "bots/second.py"),
+        ("bots.first", "bots.second"),
+        ("bots/first.py", "bots.second"),
+        ("bots.first", "bots/second.py"),
+        ("linked/first.py", "bots/second.py"),
+    ],
+)
+def test_two_files_of_one_directory_are_refused(first: str, second: str, cli: Cli):
+    cli.write("bots/__init__.py", TOP)
+    (cli.cwd / "linked").symlink_to(cli.cwd / "bots")
+    for name in ("first", "second"):
+        write_agents(cli, f"bots/{name}.py", **{name: "'good'"})
+    done = refused(cli, f"{first}:first", f"{second}:second", says="one file")
+    assert "#24" in done.err
+    assert squash(TWO_CHECKOUTS) not in squash(done.err)
+    assert_nothing_loaded(cli)
+
+
+# A module name in the config starts at the config's directory, one in a flag here.
+
+
 def test_refused_when_one_reference_means_two_files(cli: Cli):
-    # A module name in the config starts at the config's directory, one in a flag here.
     write_agents(cli, "agent.py", bot="'good'")
     write_agents(cli, "conf/agent.py", bot="'good'")
     config = cli.write("conf/agenttrial.yaml", "old: agent:bot\nsuite: ../tests.yaml\n")
     cli.refused("run", "--config", config, "--new", "agent:bot", says=(TWO_CHECKOUTS,))
     assert_nothing_loaded(cli)
+
+
+@pytest.mark.parametrize("flag", ["old", "new"])
+def test_module_of_the_config_is_not_found_from_here(flag: str, cli: Cli):
+    write_agents(cli, "sub/agent.py", old="'good'", new="'good'")
+    other = "new" if flag == "old" else "old"
+    text = f"{other}: agent:{other}\nsuite: ../tests.yaml\n"
+    config = cli.write("sub/agenttrial.yaml", text)
+    done = cli.refused("run", "--config", config, f"--{flag}", f"agent:{flag}", says=("agent",))
+    assert re.search(r"import|found|no module", done.err, re.IGNORECASE)
+    assert "#24" not in done.err
+    assert_nothing_loaded(cli)
+
+
+@pytest.mark.parametrize("config", ["agenttrial.yaml", "{cwd}/agenttrial.yaml", "sub/a.yaml"])
+def test_equal_module_names_from_one_directory(config: str, cli: Cli):
+    folder = "sub/" if config.startswith("sub/") else ""
+    write_agents(cli, f"{folder}agent.py", old="'good'", new="'BROKEN'")
+    text = f"old: agent:old\nnew: agent:{'new' if folder else 'nope'}\nsuite: tests.yaml\n"
+    config = config.format(cwd=cli.cwd)
+    cli.write(config, text)
+    cli.write(f"{folder}tests.yaml", ONE_TEST)
+    flags = () if folder else ("--new", "agent:new")
+    assert_right_verdict(cli("run", "--config", config, "--runs", 6, *flags))
+
+
+class Finder:
+    """Knows a module that is in no directory, and counts how often it is executed."""
+
+    def __init__(self) -> None:
+        self.executed = 0
+
+    def find_spec(self, name: str, path: object, target: object = None) -> ModuleSpec | None:
+        return spec_from_loader(name, self) if name == "atx_hidden" else None  # type: ignore[arg-type]
+
+    def create_module(self, spec: ModuleSpec) -> None:
+        return None
+
+    def exec_module(self, module: ModuleType) -> None:
+        self.executed += 1
+        source = "import agenttrial\n"
+        for name, answer in (("old", "good"), ("new", "BROKEN")):
+            source += f"@agenttrial.agent(version={name!r})\n"
+            source += f"def {name}(messages): return {answer!r}\n"
+        exec(source, module.__dict__)
+
+
+@pytest.fixture
+def finder(monkeypatch: pytest.MonkeyPatch) -> Iterator[Finder]:
+    found = Finder()
+    monkeypatch.setattr(sys, "meta_path", [*sys.meta_path, found])
+    yield found
+    sys.modules.pop("atx_hidden", None)
+
+
+def test_module_that_only_a_finder_knows(finder: Finder, cli: Cli):
+    assert_right_verdict(compare(cli, "atx_hidden:old", "atx_hidden:new"))
+    assert finder.executed == 1
+
+
+def test_finder_module_named_from_two_directories_is_refused(finder: Finder, cli: Cli):
+    # What the name means could depend on the directory, and can't be looked up.
+    config = cli.write("sub/agenttrial.yaml", "old: atx_hidden:old\nsuite: ../tests.yaml\n")
+    cli.refused("run", "--config", config, "--new", "atx_hidden:new", says=("#24",))
+    assert finder.executed == 0
 
 
 def test_refused_when_a_link_leads_to_another_directory(cli: Cli):
@@ -389,7 +477,7 @@ def test_bad_reference_elsewhere_keeps_its_message(reference: str, says: str, si
     assert "#24" not in done.err
 
 
-# One project
+# One file
 
 
 @both_ways
@@ -397,28 +485,6 @@ def test_two_prompts_in_one_file(old: str, new: str, cli: Cli):
     setup = f"PROMPTS = {{'v1': {old!r}, 'v2': {new!r}}}"
     write_agents(cli, "bots/agent.py", setup, old="PROMPTS['v1']", new="PROMPTS['v2']")
     assert_right_verdict(compare(cli, "bots/agent.py:old", "bots/agent.py:new"), old, new)
-
-
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [
-        ("bots/first.py", "bots/second.py"),
-        ("bots.first", "bots.second"),
-        ("bots/first.py", "bots.second"),
-        ("bots.first", "bots/second.py"),
-        ("linked/first.py", "bots/second.py"),
-    ],
-)
-@both_ways
-def test_two_files_share_a_sibling(old: str, new: str, first: str, second: str, cli: Cli):
-    cli.write("bots/__init__.py", "")
-    cli.write("bots/atx_common.py", f"PROMPTS = {{'first': {old!r}, 'second': {new!r}}}")
-    (cli.cwd / "linked").symlink_to(cli.cwd / "bots")
-    for name, reference in (("first", first), ("second", second)):
-        package = "" if reference.endswith(".py") else "bots."
-        setup = f"from {package}atx_common import PROMPTS"
-        write_agents(cli, f"bots/{name}.py", setup, **{name: f"PROMPTS[{name!r}]"})
-    assert_right_verdict(compare(cli, f"{first}:first", f"{second}:second"), old, new)
 
 
 @pytest.mark.parametrize("prompts", ["from .prompts", "from bots.{}.prompts"])
@@ -498,129 +564,50 @@ def make():
 POSTPONED = ("get_type_hints", "TypeAdapter", "dataclass")
 
 
-@pytest.mark.parametrize("files", ["one file", "two files", "odd names"])
+@pytest.mark.parametrize("file", ["agent.py", "my-bot.2.py"])
 @pytest.mark.parametrize("name", LATE)
-def test_modules_stay_usable_during_the_runs(name: str, files: str, cli: Cli):
+def test_modules_stay_usable_during_the_runs(name: str, file: str, cli: Cli):
     cli.write("atx_sibling.py", "class Word(str):\n    pass")
     setup, answer = LATE[name]
     top = "from __future__ import annotations" if name in POSTPONED else ""
-    if files == "one file":
-        write_agents(cli, "agent.py", setup, top=top, old=answer, new=answer)
-        old = new = "agent.py"
-    else:
-        old, new = ("old.py", "new.py") if files == "two files" else ("my-bot.py", "my-bot.2.py")
-        write_agents(cli, old, setup, top=top, old=answer)
-        write_agents(cli, new, setup, top=top, new=answer)
-    assert_both_good(compare(cli, f"{old}:old", f"{new}:new"), cli)
+    write_agents(cli, file, setup, top=top, old=answer, new=answer)
+    assert_both_good(compare(cli, f"{file}:old", f"{file}:new"), cli)
 
 
 def test_package_module_imports_a_sibling_during_the_runs(cli: Cli):
     cli.write("bots/atx_sibling.py", "WORD = 'good'")
     inside = "from .atx_sibling import WORD"
-    write_agents(cli, "bots/first.py", inside=inside, first="WORD")
-    write_agents(cli, "bots/second.py", inside=inside, second="WORD")
-    assert_both_good(compare(cli, "bots.first:first", "bots.second:second"), cli)
+    write_agents(cli, "bots/agent.py", inside=inside, first="WORD", second="WORD")
+    assert_both_good(compare(cli, "bots.agent:first", "bots.agent:second"), cli)
 
 
-# sys.path: two files of one directory can still lead to two checkouts
+# One file may change sys.path, the current directory and the environment
 
 
-def add(folder: str, how: str = "insert(0, {})") -> str:
-    return f"sys.path.{how.format(f'str(HERE / {folder!r})')}"
-
-
-@pytest.mark.parametrize("how", ["insert(0, {})", "append({})"], ids=["front", "append"])
-@pytest.mark.parametrize("late", [False, True], ids=["while loading", "during the runs"])
-def test_paths_to_two_checkouts_are_refused(how: str, late: bool, cli: Cli):
-    use = "from atx_shared import ANSWER"
-    references = []
-    for name in ("old", "new"):
-        cli.write(f"{name}/atx_shared.py", f"ANSWER = {name!r}")
-        setup = add(f"../{name}", how) + ("" if late else f"\n{use}")
-        inside = use if late else "pass"
-        write_agents(cli, f"bots/{name}.py", setup, inside=inside, **{name: "ANSWER"})
-        references.append(f"bots/{name}.py:{name}")
-    refused(cli, references[0], references[1])
-
-
-GUARDED = "if str(HERE / 'lib') not in sys.path:\n    " + add("lib")
-
-
-@pytest.mark.parametrize(
-    ("old", "new"),
-    [
-        (add("lib"), add("lib")),
-        (add("lib"), add("lib/../lib")),
-        (GUARDED, GUARDED),
-    ],
-    ids=["same", "spelled differently", "only if missing"],
-)
-def test_same_addition_to_the_path_is_fine(old: str, new: str, cli: Cli):
-    cli.write("lib/atx_words.py", "WORD = 'good'")
-    use = "\nfrom atx_words import WORD"
-    assert_both_good(compare(cli, *write_two(cli, old + use, new + use, answer="WORD")), cli)
-
-
-def one_adds(cli: Cli, folder: str, side: str) -> tuple[str, str]:
-    """bots/old.py and bots/new.py, of which only one adds this folder to sys.path."""
-    for name in ("old", "new"):
-        setup = add(folder) if name == side else ""
-        write_agents(cli, f"bots/{name}.py", setup, **{name: "'good'"})
-    return "bots/old.py:old", "bots/new.py:new"
-
-
-@pytest.mark.parametrize("side", ["old", "new"])
-def test_path_to_a_checkout_added_by_only_one_is_refused(side: str, cli: Cli):
-    cli.write("old/atx_shared.py", "")
-    refused(cli, *one_adds(cli, "../old", side))
-
-
-@pytest.mark.parametrize("side", ["old", "new"])
-@pytest.mark.parametrize(
-    "folder",
-    [".", "..", "../..", "../.venv/lib/site-packages"],
-    ids=["own directory", "project root", "above the project", "installed packages"],
-)
-def test_harmless_path_added_by_only_one_is_fine(folder: str, side: str, cli: Cli):
-    cli.write(".venv/lib/site-packages/atx_installed.py", "")
-    assert_both_good(compare(cli, *one_adds(cli, folder, side)), cli)
-
-
-# The current directory
+def add(folder: str) -> str:
+    return f"sys.path.insert(0, str(HERE / {folder!r}))"
 
 
 def go(folder: str) -> str:
     return f"os.chdir(HERE / {folder!r})"
 
 
-@pytest.mark.parametrize(
-    ("old", "new"),
-    [(go("a"), go("b")), (go("a"), ""), ("", go("a"))],
-    ids=["both", "only old", "only new"],
-)
-def test_different_current_directories_are_refused(old: str, new: str, cli: Cli):
-    for name in ("a", "b"):
-        cli.write(f"{name}/word.txt", name)
-    references = write_two(cli, old, new, answer="open('word.txt').read()")
-    done = refused(cli, *references, says="current director")  # or "directories"
-    assert "#24" not in done.err  # it is something else, with another way out
+@both_ways
+def test_one_file_may_add_two_checkouts_to_the_path(old: str, new: str, cli: Cli):
+    for name, answer in (("one", old), ("two", new)):
+        cli.write(f"checkout-{name}/atx_{name}.py", f"ANSWER = {answer!r}")
+    setup = f"{add('checkout-one')}\n{add('checkout-two')}\nimport atx_one, atx_two"
+    write_agents(cli, "agent.py", setup, one="atx_one.ANSWER", two="atx_two.ANSWER")
+    assert_right_verdict(compare(cli, "agent.py:one", "agent.py:two"), old, new)
 
 
 @pytest.mark.parametrize("change", [go("a"), "os.chdir('a')"], ids=["absolute", "relative"])
-@pytest.mark.parametrize("files", ["one file", "two files"])
-def test_same_current_directory_is_fine(files: str, change: str, cli: Cli):
+def test_one_file_may_change_the_current_directory(change: str, cli: Cli):
     cli.write("a/word.txt", "good")
     answer = "open('word.txt').read()"
-    if files == "one file":
-        write_agents(cli, "agent.py", change, old=answer, new=answer)
-        references = ("agent.py:old", "agent.py:new")
-    else:
-        references = write_two(cli, change, change, answer=answer)
-    assert_both_good(compare(cli, *references), cli)
+    write_agents(cli, "agent.py", change, old=answer, new=answer)
+    assert_both_good(compare(cli, "agent.py:old", "agent.py:new"), cli)
 
-
-# Environment variables. Two files may share a config.py, which Python runs only once, so neither
-# may change the environment while it loads. One file is plain Python.
 
 KEY = "sk-ant-test-FAKE-old-1234567890"
 OTHER_KEY = "sk-ant-test-FAKE-new-0987654321"
@@ -628,8 +615,6 @@ OTHER_KEY = "sk-ant-test-FAKE-new-0987654321"
 LOAD_DOTENV = """\
 for line in (HERE / '.env').read_text().split():
     os.environ.setdefault(*line.split('=', 1))"""
-SETDEFAULT = "os.environ.setdefault('ATX_MODE', 'a-value')"
-DELETE = "os.environ.pop('ATX_MODE', None)"
 
 
 def put(value: str, name: str = "ATX_MODE") -> str:
@@ -639,97 +624,30 @@ def put(value: str, name: str = "ATX_MODE") -> str:
 @pytest.fixture
 def env_cli(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> Cli:
     """`cli` without any of our variables, before and after the test."""
-    for name in ("MODE", "MODEL", "REGION", "SAME", "API_KEY", "OTHER_API_KEY"):
+    for name in ("MODE", "MODEL", "REGION", "API_KEY", "OTHER_API_KEY"):
         monkeypatch.setenv(f"ATX_{name}", "")  # deleting alone would not clean up a new variable
         monkeypatch.delenv(f"ATX_{name}")
     return cli
 
 
-def saved_text(cli: Cli) -> str:
-    files = [file for file in (cli.cwd / "runs").rglob("*") if file.is_file()]
-    assert files
-    return "\n".join(file.read_text(encoding="utf-8") for file in files)
-
-
-@pytest.mark.parametrize(
-    ("start", "old", "new"),
-    [
-        pytest.param(None, put("a-value"), "", id="only old sets"),
-        pytest.param(None, "", put("a-value"), id="only new sets"),
-        pytest.param("start-value", put("a-value"), "", id="only old changes"),
-        pytest.param("start-value", "", put("a-value"), id="only new changes"),
-        pytest.param("start-value", DELETE, "", id="only old deletes"),
-        pytest.param("start-value", "", DELETE, id="only new deletes"),
-        pytest.param(None, put(""), "", id="empty is not missing"),
-        pytest.param(None, put("a-value"), put("b-value"), id="set differently"),
-        pytest.param(None, put("a-value"), put("a-value"), id="set alike"),
-        pytest.param("start-value", put("a-value"), put("a-value"), id="changed alike"),
-        pytest.param("start-value", DELETE, DELETE, id="deleted alike"),
-        pytest.param("start-value", DELETE, put("start-value"), id="new undoes it"),
-        pytest.param(None, SETDEFAULT, SETDEFAULT, id="setdefault"),
-        pytest.param(None, LOAD_DOTENV, LOAD_DOTENV, id="dotenv"),
-        pytest.param(None, "import atx_config", "import atx_config", id="shared sibling"),
-    ],
-)
-def test_two_files_may_not_change_the_environment(
-    start: str | None, old: str, new: str, env_cli: Cli, monkeypatch: pytest.MonkeyPatch
-):
-    if start is not None:
-        monkeypatch.setenv("ATX_MODE", start)
-    env_cli.write(".env", "ATX_MODE=a-value\n")
-    env_cli.write("atx_config.py", f"import os\n{SETDEFAULT}")
+def test_environment_may_change_during_the_runs(env_cli: Cli):
+    answer = "os.environ['ATX_MODE']"
+    write_agents(env_cli, "agent.py", inside=put("good"), old=answer, new=answer)
     before = dict(os.environ)
-    done = refused(env_cli, *write_two(env_cli, old, new), says="one file")
-    assert "ATX_MODE" in done.err
-    assert "-value" not in done.err
-    assert dict(os.environ) == before
-
-
-@pytest.mark.parametrize("flags", [(), ("--quiet", "--json", "-")], ids=["plain", "quiet json"])
-def test_refusal_names_every_changed_variable_but_no_value(
-    flags: tuple[str, ...], env_cli: Cli, monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.setenv("ATX_SAME", "same-value")
-    same = put("same-value", "ATX_SAME")
-    old = [same, put("a-value"), put("a-value", "ATX_REGION"), put(KEY, "ATX_API_KEY")]
-    new = [same, put("b-value"), put("b-value", "ATX_MODEL"), put(OTHER_KEY, "ATX_API_KEY")]
-    references = write_two(env_cli, "\n".join(old), "\n".join(new))
-    names = ("ATX_MODE", "ATX_REGION", "ATX_MODEL", "ATX_API_KEY")
-    done = env_cli.refused(
-        "run", "--old", references[0], "--new", references[1], *flags, says=names
-    )
-    for text in ("ATX_SAME", "-value", KEY, OTHER_KEY):
-        assert text not in done.err
-
-
-@pytest.mark.parametrize("setup", [put("good"), SETDEFAULT, LOAD_DOTENV, "import atx_config"])
-def test_two_files_may_set_what_is_set_already(
-    setup: str, env_cli: Cli, monkeypatch: pytest.MonkeyPatch
-):
-    # The way out for a .env file: export its variables before the command.
-    monkeypatch.setenv("ATX_MODE", "good")
-    env_cli.write(".env", "ATX_MODE=a-value\n")
-    env_cli.write("atx_config.py", f"import os\n{SETDEFAULT}")
-    references = write_two(env_cli, setup, setup, answer="os.environ['ATX_MODE']")
-    assert_both_good(compare(env_cli, *references), env_cli)
-
-
-@pytest.mark.parametrize("files", ["one file", "two files"])
-def test_environment_may_change_during_the_runs(files: str, env_cli: Cli):
-    inside, answer = put("good"), "os.environ['ATX_MODE']"
-    if files == "one file":
-        write_agents(env_cli, "agent.py", inside=inside, old=answer, new=answer)
-        references = ("agent.py:old", "agent.py:new")
-    else:
-        references = write_two(env_cli, inside=inside, answer=answer)
-    before = dict(os.environ)
-    assert_both_good(compare(env_cli, *references), env_cli)
+    assert_both_good(compare(env_cli, "agent.py:old", "agent.py:new"), env_cli)
     assert dict(os.environ) == before
 
 
 @pytest.mark.parametrize(
     ("old", "new"),
-    [("agent.py", "agent.py"), ("agent", "agent"), ("agent.py", "agent"), ("agent", "agent.py")],
+    [
+        ("agent.py", "agent.py"),
+        ("agent", "agent"),
+        ("agent.py", "agent"),
+        ("agent", "agent.py"),
+        ("link.py", "agent.py"),
+        ("linked/agent.py", "agent"),
+    ],
 )
 def test_one_file_may_change_the_environment(
     old: str, new: str, env_cli: Cli, monkeypatch: pytest.MonkeyPatch
@@ -739,6 +657,8 @@ def test_one_file_may_change_the_environment(
     change = f"{put('good')}\ndel os.environ['ATX_REGION']"
     answer = "os.environ['ATX_MODE'] + os.environ.get('ATX_REGION', '')"
     write_agents(cli, "agent.py", change, one=answer, two=answer)
+    (cli.cwd / "link.py").symlink_to(cli.cwd / "agent.py")
+    (cli.cwd / "linked").symlink_to(cli.cwd)
     before = dict(os.environ)
     assert_both_good(compare(cli, f"{old}:one", f"{new}:two"), cli)
     assert lines_of(cli.cwd / "loads.log") == 1
@@ -784,14 +704,13 @@ def test_keys_of_both_agents_are_hidden_in_the_report(env_cli: Cli):
         assert OTHER_KEY not in text
 
 
-@pytest.mark.parametrize("side", ["old", "new"])
-def test_key_in_an_import_error_is_not_printed(side: str, env_cli: Cli):
+def test_key_in_an_import_error_is_not_printed(env_cli: Cli):
     # Our messages hide the keys in the environment. This one is gone from it again.
     fails = (
         f"{put(KEY, 'ATX_API_KEY')}\nraise RuntimeError(f'refused {{os.environ[\"ATX_API_KEY\"]}}')"
     )
-    references = write_two(env_cli, *((fails, "") if side == "old" else ("", fails)))
-    done = refused(env_cli, *references, says="RuntimeError: refused")
+    write_agents(env_cli, "agent.py", fails, old="'good'", new="'good'")
+    done = refused(env_cli, "agent.py:old", "agent.py:new", says="RuntimeError: refused")
     assert KEY not in done.err
 
 
@@ -799,29 +718,22 @@ def test_key_in_an_import_error_is_not_printed(side: str, env_cli: Cli):
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "inside", "args", "code"),
+    ("setup", "inside", "args", "code"),
     [
-        pytest.param("", "", "pass", (), 0, id="fine"),
-        pytest.param("", "", "CHANGE", (), 0, id="changed during the runs"),
-        pytest.param("", "", "raise RuntimeError('down')", (), 0, id="agents crash"),
-        pytest.param("ENV\nraise RuntimeError('down')", "", "pass", (), 2, id="old fails"),
-        pytest.param("", "ENV\nraise RuntimeError('down')", "pass", (), 2, id="new fails"),
-        pytest.param("", "ENV\nraise SystemExit(0)", "pass", (), 2, id="new exits"),
-        pytest.param("", "ENV\nraise KeyboardInterrupt", "pass", (), 130, id="interrupted"),
-        pytest.param("ENV", "", "pass", (), 2, id="old changes the environment"),
-        pytest.param("", "ENV", "pass", (), 2, id="new changes the environment"),
-        pytest.param("", "", "CHANGE", ("--old", "one.py:old", "--new", "one.py:new"), 0, id="one"),
-        pytest.param("", "", "pass", ("--new", "new.py:nope"), 2, id="no such agent"),
-        pytest.param("", "", "pass", ("--new", "old.py:old"), 2, id="equal versions"),
-        pytest.param("", "", "pass", ("--new", "b/agent.py:bot"), 2, id="two checkouts"),
-        pytest.param(add("a"), add("b"), "pass", (), 2, id="two checkouts in the path"),
-        pytest.param("", go("b"), "pass", (), 2, id="two current directories"),
-        pytest.param("", "", "pass", ("--out-dir", "tests.yaml"), 2, id="cannot save"),
+        pytest.param("", "pass", (), 0, id="fine"),
+        pytest.param("", "CHANGE", (), 0, id="changed during the runs"),
+        pytest.param("", "raise RuntimeError('down')", (), 0, id="agents crash"),
+        pytest.param("raise RuntimeError('down')", "pass", (), 2, id="file fails"),
+        pytest.param("raise SystemExit(0)", "pass", (), 2, id="file exits"),
+        pytest.param("raise KeyboardInterrupt", "pass", (), 130, id="interrupted"),
+        pytest.param("", "pass", ("--new", "agent.py:nope"), 2, id="no such agent"),
+        pytest.param("", "pass", ("--new", "agent.py:old"), 2, id="equal versions"),
+        pytest.param("", "pass", ("--new", "agents.py:new"), 2, id="two files"),
+        pytest.param("", "pass", ("--out-dir", "tests.yaml"), 2, id="cannot save"),
     ],
 )
 def test_process_is_left_as_it_was(
-    old: str,
-    new: str,
+    setup: str,
     inside: str,
     args: tuple[str, ...],
     code: int,
@@ -831,18 +743,15 @@ def test_process_is_left_as_it_was(
     cli = env_cli
     monkeypatch.setenv("ATX_REGION", "start")
     monkeypatch.setenv("ATX_MODEL", "start")
-    write_agents(cli, "b/agent.py", bot="'good'")
-    cli.write("a/word.txt", "")
+    for folder in ("a", "b"):
+        (cli.cwd / folder).mkdir()
     env = f"{put('a')}; {put('a', 'ATX_REGION')}; os.environ.pop('ATX_MODEL', None)"
     inside = inside.replace("CHANGE", f"{env}; {add('b')}; {go('b')}")
-    both = f"{add('lib')}\n{go('a')}\n"
-    references = write_two(
-        cli, both + old.replace("ENV", env), both + new.replace("ENV", env), inside=inside
-    )
-    write_agents(cli, "one.py", both + env, inside=inside, old="'good'", new="'good'")
+    loading = f"{env}\n{add('lib')}\n{go('a')}\n{setup}"
+    write_agents(cli, "agent.py", loading, inside=inside, old="'good'", new="'good'")
     environ, before = os.environ, dict(os.environ)
     path, cwd = list(sys.path), os.getcwd()
-    done = compare(cli, *references, *args, runs=1)
+    done = compare(cli, "agent.py:old", "agent.py:new", *args, runs=1)
     assert done.code == code, done
     assert os.environ is environ
     assert dict(os.environ) == before
