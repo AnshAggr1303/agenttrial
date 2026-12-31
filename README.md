@@ -105,8 +105,8 @@ the two files are in different folders, the command asks for these two.
 
 Both versions still share the installed packages, `PYTHONPATH`, files read by absolute path,
 databases and network services. So changed dependencies are not compared: both versions get
-what is installed. Don't install your project itself when you compare two checkouts. Both
-could use the installed copy, so the command refuses that with exit code 2.
+what is installed. Don't install your project itself when you compare two checkouts. If a
+version imports the installed copy, not its own checkout, the command exits with 2.
 [docs/ci.md](docs/ci.md#what-the-two-versions-share) says what else it refuses.
 
 ## Make sure the versions are really different
@@ -129,8 +129,8 @@ identical, so with a real model, whose replies vary, it can miss it.
 - After Ctrl+C agents get 4 seconds to clean up, and the command ends within 5 seconds. A
   second Ctrl+C ends it at once.
 - If a version's process dies (a crash, out of memory, `os._exit`, `SystemExit` in a run), or
-  is killed because it stopped responding, the command exits with 2 and gives no verdict. The
-  runs saved so far stay on disk.
+  is killed because it stopped responding or needed more than 5 minutes to load, the command
+  exits with 2 and gives no verdict. The runs saved so far stay on disk.
 - A file with both agents is run twice. The two no longer share a cache or a rate limiter.
 - An import finder that is installed in the command's own process isn't seen by the versions.
 

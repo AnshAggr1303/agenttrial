@@ -150,5 +150,7 @@ follow child processes. Verdict rules and stored formats don't change.
   - Any exception while loading, also `KeyboardInterrupt` raised by the file, is exit 2.
   - Saved conversations are redacted too. A key that an agent sets and removes again within
     one run can't be known.
+  - Loading may take 5 minutes per version. After that the command stops both and exits 2, or
+    an agent file that never returns would hang a CI job.
   - An import finder installed in the command's own process doesn't reach the children.
 - Later: a Windows Job Object, and a separate Python environment per checkout.

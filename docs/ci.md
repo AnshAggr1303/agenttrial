@@ -88,15 +88,19 @@ override them. They only set where a version starts. If a file has no project ro
 files are in different folders, the command stops and asks for them.
 
 What an agent prints goes to stderr, and `input()` gets end of file. If a version's process
-dies or stops responding, the command exits with 2 and gives no verdict.
+dies, stops responding or needs more than 5 minutes to load, the command exits with 2 and
+gives no verdict.
 [The README](../README.md#what-running-in-two-processes-changes) lists all that differs from
 running in one process.
 
 ## What the two versions share
 
 Both versions still share the installed packages, `PYTHONPATH`, files read by absolute path,
-databases, temporary files and network services with their caches. So changed dependencies
-are not compared: if the pull request changes them, both versions get the ones you install.
+databases, temporary files and network services with their caches. A relative entry in
+`PYTHONPATH`, say `src`, starts at each version's own directory, so it can name two different
+folders.
+
+Changed dependencies are not compared: if the pull request changes them, both versions get the ones you install.
 
 With two project roots, the command refuses a version that would use the other's code. It
 exits with 2 before any run if:
@@ -109,9 +113,10 @@ exits with 2 before any run if:
 
 It checks again after the runs, for imports made during a run. Then it gives no verdict.
 
-The last case happens when your project itself is installed: both versions would use the
-installed copy, not the checkouts. So don't run `pip install .` or `pip install -e .` in the
-workflow. Install only the dependencies.
+The last case can happen when your project itself is installed: with a `src/` folder, or an
+agent file in a subfolder, a version may import the installed copy, not its checkout. So don't
+run `pip install .` or `pip install -e .` in the workflow. Install only the dependencies.
+Modules next to the agent file always come from its own checkout.
 
 A library of your own that is installed in editable mode (`pip install -e ../shared`) counts as
 not installed, as its files are outside `site-packages`. If both versions load it, the command
