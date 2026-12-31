@@ -136,4 +136,19 @@ follow child processes. Verdict rules and stored formats don't change.
 - A copy without `.git` or `pyproject.toml` inside the project counts as that project. The
   directories are printed, `--old-dir` and `--new-dir` override them, and `docs/ci.md` says so.
 - There is no override for the shared-file refusal until a real case needs it.
+- Settled while writing the tests:
+  - A file without a project root uses the directory given for its version as its root in the
+    shared-file check. Without a root and with only one of the two flags, exit 2 asks for the
+    other one.
+  - `--old-dir` and `--new-dir` only set where a version starts. Module references are still
+    looked up from the command's directory, or from the config's if they are written there.
+  - "An installed module also exists in a root" counts only modules that the agent loaded, not
+    AgentTrial and what it had loaded itself, and only `name.py` or a folder that holds Python
+    files. A `yaml/` folder of settings is no conflict.
+  - Ctrl+C wins over a late shared import: exit 130. If the shared file is known by then, the
+    message is printed and no verdict is given.
+  - Any exception while loading, also `KeyboardInterrupt` raised by the file, is exit 2.
+  - Saved conversations are redacted too. A key that an agent sets and removes again within
+    one run can't be known.
+  - An import finder installed in the command's own process doesn't reach the children.
 - Later: a Windows Job Object, and a separate Python environment per checkout.

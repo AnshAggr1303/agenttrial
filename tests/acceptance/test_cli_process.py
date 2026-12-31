@@ -1,6 +1,7 @@
 """Acceptance tests for spec 008, rules 6 and 7: Ctrl+C, and output on a real terminal.
 
-They need a process of its own, and signals and terminals of POSIX.
+They need a process of its own, and signals and terminals of POSIX. More about Ctrl+C is in
+test_process_interrupt.py.
 """
 
 from __future__ import annotations
@@ -8,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import threading
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from process_helpers import LIMIT, Start, starting
 from test_cli_run import (
     SUITE,
     Cli,
@@ -33,9 +34,7 @@ from agenttrial.runner import load_results
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX")
 
-MAIN = "from agenttrial.cli import app; app(prog_name='agenttrial')"
 AGENTS = ("run", "--old", "agents.py:old", "--new", "agents.py:new")
-LIMIT = 5  # seconds from Ctrl+C to the end, from the spec
 
 # The test "easy" never ends. It comes after "hard", so that is complete by then.
 WAITS = """\
@@ -52,58 +51,9 @@ def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Cli]:
     yield from isolated(tmp_path, monkeypatch)
 
 
-class Child:
-    def __init__(self, cli: Cli, *args: object, **options: Any) -> None:
-        self.started = time.monotonic()
-        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "TERM": "xterm-256color"}
-        env["PYTHONPATH"] = str(cli.cwd / "fake")
-        # -P: like the installed script, without the current directory in sys.path.
-        self.process = subprocess.Popen(
-            [sys.executable, "-P", "-c", MAIN, *map(str, args)],
-            cwd=cli.cwd,
-            env=env,
-            text=True,
-            **{"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, **options},
-        )
-
-    def wait_until(self, ready: Callable[[], bool]) -> None:
-        deadline = time.monotonic() + 20
-        while not ready():
-            if self.process.poll() is not None:
-                pytest.fail(f"ended early: {self.process.communicate()}")
-            assert time.monotonic() < deadline, "nothing happened"
-            time.sleep(0.01)
-
-    def interrupt(self) -> None:
-        self.process.send_signal(signal.SIGINT)
-
-    def end(self, within: float) -> tuple[str, str]:
-        """What it printed, once it ended by itself with exit code 130."""
-        began = time.monotonic()
-        out, err = self.process.communicate(timeout=30)
-        assert time.monotonic() - began < within
-        assert self.process.returncode == 130, (out, err)
-        assert "Traceback" not in err
-        assert "Exception ignored" not in err
-        return out, err
-
-
 @pytest.fixture
-def start(cli: Cli) -> Iterator[Callable[..., Child]]:
-    children: list[Child] = []
-
-    def start_child(*args: object, **options: Any) -> Child:
-        children.append(Child(cli, *args, **options))
-        return children[-1]
-
-    yield start_child
-    for child in children:
-        if child.process.poll() is None:
-            child.process.kill()
-            child.process.communicate()
-
-
-Start = Callable[..., Child]
+def start(cli: Cli) -> Iterator[Start]:
+    yield from starting(cli)
 
 
 def count(cli: Cli, name: str) -> Callable[[int], Callable[[], bool]]:
@@ -140,18 +90,6 @@ def test_interrupt_while_every_agent_waits(cli: Cli, start: Start):
     assert cli.calls() == 12 + 5  # nothing new was started
 
 
-def test_interrupt_while_a_sync_agent_blocks(cli: Cli, start: Start):
-    waits = WAITS.replace("import asyncio", "import time")
-    source = agent_source(waits, waits).replace("await asyncio.sleep(60)", "time.sleep(60)")
-    cli.write("agents.py", source.replace("async def", "def"))
-    child = start(*AGENTS)
-    child.wait_until(count(cli, "waiting.log")(5))
-    child.interrupt()
-    out, _ = child.end(within=LIMIT)
-    check_partial(cli, out)
-    assert row(out, "hard").startswith("hard RUN_MORE 6/6 6/6")
-
-
 @pytest.mark.parametrize("delay", [0, 0.05, 0.3])
 def test_interrupt_at_any_moment(delay: float, cli: Cli, start: Start):
     quick = "import asyncio\nawait asyncio.sleep(0.01)\nreturn 'good'"
@@ -163,25 +101,6 @@ def test_interrupt_at_any_moment(delay: float, cli: Cli, start: Start):
     out, _ = child.end(within=LIMIT)
     check_partial(cli, out)
     assert cli.calls() < 4000
-
-
-def test_second_interrupt_ends_at_once(cli: Cli, start: Start):
-    stubborn = """\
-import asyncio
-while True:
-    try:
-        await asyncio.sleep(60)
-    except asyncio.CancelledError:
-        Path("refused.log").open("a").write("refused\\n")
-"""
-    cli.write("agents.py", agent_source(stubborn, stubborn))
-    child = start(*AGENTS)
-    child.wait_until(lambda: cli.calls() >= 5)
-    time.sleep(0.2)
-    child.interrupt()
-    child.wait_until(count(cli, "refused.log")(1))
-    child.interrupt()
-    child.end(within=2)  # the runner alone would give the agents 5 seconds
 
 
 JUDGE = ("--judge", "anthropic:claude-haiku-5-5")
@@ -251,11 +170,11 @@ def on_terminal(start: Start, *args: object, stdout: bool, stderr: bool) -> tupl
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
-    out, err = child.process.communicate(timeout=30)
+    done = child.finish(30)
     reader.join(timeout=10)
     os.close(ours)
-    assert "Traceback" not in (err or "") + shown.decode()
-    return shown.decode(), out or "", child.process.returncode
+    assert "Traceback" not in shown.decode()
+    return shown.decode(), done.out, done.code
 
 
 def test_progress_only_on_a_terminal(cli: Cli, start: Start):
@@ -273,7 +192,7 @@ def test_progress_only_on_a_terminal(cli: Cli, start: Start):
     assert row(out, "hard").startswith("hard REGRESSION")
 
     child = start(*AGENTS)  # not a terminal
-    assert child.process.communicate(timeout=30)[1] == ""
+    assert child.finish(30).err == ""
 
 
 def test_label_is_colored_on_a_terminal(cli: Cli, start: Start):

@@ -1,8 +1,9 @@
 """Acceptance tests for the safety net of `agenttrial run`: old and new that behave the same.
 
-Agents in one file can share a module-level setting, and then a version is compared with
-itself. A warning says so if, for every test and run number for which both versions have a
-valid run, they gave the same replies and called the same tools with the same arguments.
+Agents in one file can share a module-level setting: each process loads the whole file, and
+then a version is compared with itself. A warning says so if, for every test and run number for
+which both versions have a valid run, they gave the same replies and called the same tools with
+the same arguments.
 """
 
 from __future__ import annotations
@@ -140,9 +141,9 @@ def test_no_warning_without_reason(old: str, new: str, cli: Cli):
 def test_timeouts_are_not_compared(cli: Cli):
     slow = "pay(1); await asyncio.sleep(60)"
     write(cli, "return 'good'", f"if run == 0:\n    {slow}\nreturn 'good'")
-    check(cli, True, "--runs", 2, "--timeout", 0.5)
+    check(cli, True, "--runs", 2, "--timeout", 0.3)
     write(cli, slow, slow)
-    check(cli, False, "--runs", 1, "--timeout", 0.5)
+    check(cli, False, "--runs", 1, "--timeout", 0.3)
 
 
 @pytest.mark.parametrize(
