@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import signal
 import sys
@@ -110,9 +111,11 @@ class _Interrupt:
         self._task: asyncio.Task[Any] | None = None
 
     def install(self) -> None:
-        # signal.signal rather than loop.add_signal_handler: it also runs while an
-        # agent blocks the event loop, so that a second Ctrl+C always gets through.
-        # call_soon_threadsafe wakes an idle loop just as fast, on every platform.
+        # Two registrations, because each alone misses a case. add_signal_handler makes
+        # asyncio set the wakeup fd, so that a Ctrl+C arriving just before the loop
+        # goes to sleep still wakes it. signal.signal then replaces the handler and
+        # keeps that fd: ours also runs while an agent blocks the event loop, so
+        # that a second Ctrl+C always gets through.
         if threading.current_thread() is not threading.main_thread():
             return
         loop = asyncio.get_running_loop()
@@ -123,6 +126,9 @@ class _Interrupt:
                 os._exit(130)
             loop.call_soon_threadsafe(self._stop)
 
+        # Windows has no add_signal_handler; its default loop sets a wakeup fd itself.
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(signal.SIGINT, lambda: None)
         signal.signal(signal.SIGINT, handle)
 
     def _stop(self) -> None:

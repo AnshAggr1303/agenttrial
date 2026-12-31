@@ -77,3 +77,18 @@ def test_small_cost_is_not_shown_as_zero(project: Path):
     source = AGENTS.replace('return "', 'agenttrial.record_usage(cost_usd=0.0001)\n    return "')
     (project / "cli_unit_agents.py").write_text(source)
     assert "total cost $0.0012" in run()
+
+
+@pytest.mark.parametrize("command", ["run", "report"])
+def test_unwritable_json_path_prints_no_exit_reason(command: str, project: Path):
+    """ "exit 0" or "exit 1" followed by exit code 2 would mislead."""
+    if command == "run":
+        args = ["run", "--old", "cli_unit_agents.py:old", "--new", "cli_unit_agents.py:new"]
+    else:
+        run()
+        (saved,) = (project / ".agenttrial" / "runs").iterdir()
+        args = ["report", str(saved)]
+    done = CliRunner().invoke(app, [*args, "--json", "no-such-dir/report.json"])
+    assert done.exit_code == 2, done.stdout
+    assert "exit " not in done.stdout
+    assert "no-such-dir" in done.stderr

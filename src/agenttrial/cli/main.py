@@ -61,9 +61,10 @@ def _show(
     if json_to == "-":
         print(to_json(report), file=stdout)
         return
-    print_report(report, details=details)
+    # Written first: a failure here must not follow a printed "exit 0" or "exit 1".
     if json_file is not None:
         json_file.write_text(to_json(report) + "\n", encoding="utf-8")
+    print_report(report, details=details)
 
 
 def _version(wanted: bool) -> None:
