@@ -135,7 +135,8 @@ could silently share code. Follow
 - **Why `RUN_MORE` doesn't fail by default:** it is not a finding, only too little data to
   rule a drop out, and it is common. Two identical versions that pass 80% of the time get it
   in 62% of cases at 20 runs ([ADR-0002](adr/0002-verdict-statistics.md)). If it matters,
-  use more `--runs` or add `--fail-on RUN_MORE`.
+  use more `--runs`, or name all three labels, as the flag replaces the default:
+  `--fail-on REGRESSION --fail-on INSUFFICIENT_DATA --fail-on RUN_MORE`.
 
 If the workflow is a required check, know that GitHub leaves a check skipped by `paths`
 pending: drop the filter in that case.
