@@ -10,9 +10,7 @@ import gc
 import inspect
 import logging
 import math
-import os
 import random
-import signal
 import subprocess
 import sys
 import threading
@@ -1512,7 +1510,9 @@ calls = []
 async def old(messages):
     calls.append(1)
     if len(calls) > 1:
-        print("READY", flush=True)
+        # Sent from outside, the signal can land just before the event loop goes to
+        # sleep, and then nothing handles it until the loop next wakes up.
+        signal.raise_signal(signal.SIGINT)
         await asyncio.Event().wait()
     return "ok"
 
@@ -1529,32 +1529,21 @@ asyncio.run(agenttrial.run_suite(suite, old=old, new=new, concurrency=1, runs_di
 """
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows can't send SIGINT to one process")
+@pytest.mark.skipif(sys.platform == "win32", reason="Ctrl+C is only checked on POSIX")
 def test_rule8_ctrl_c_leaves_results_that_can_be_loaded(tmp_path: Path):
     script = tmp_path / "script.py"
     script.write_text(SIGINT_SCRIPT, encoding="utf-8")
     runs_dir = tmp_path / "runs"
-    process = subprocess.Popen(
-        [sys.executable, str(script), str(runs_dir)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    # Ends the script if it is stuck, which also ends the readline below.
-    guard = threading.Timer(TIMEOUT, process.kill)
-    guard.start()
     try:
-        assert process.stdout is not None
-        ready = process.stdout.readline()
-        if ready.strip() == "READY":
-            os.kill(process.pid, signal.SIGINT)
-        _, errors = process.communicate()
-    finally:
-        guard.cancel()
-        process.kill()
-        process.wait()
-    assert ready.strip() == "READY", errors
-    assert process.returncode != -signal.SIGKILL, "the script was stuck"
+        process = subprocess.run(
+            [sys.executable, str(script), str(runs_dir)],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as error:
+        pytest.fail(f"the script was stuck, stderr: {error.stderr!r}")
+    assert process.returncode == 0, process.stderr
 
     results = saved(runs_dir)
     assert results.stopped_reason == "cancelled"
