@@ -168,8 +168,10 @@ def test_missing_key(value: str | None, monkeypatch: pytest.MonkeyPatch):
 
 def test_missing_package(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setitem(sys.modules, "anthropic", None)  # makes the import fail
-    with pytest.raises(ImportError, match=r"agenttrial\[anthropic\]"):
+    with pytest.raises(ImportError, match="pip install anthropic") as caught:
         make_judge(api_key=KEY)
+    # On PyPI, agenttrial is someone else's package.
+    assert "agenttrial[anthropic]" not in str(caught.value)
 
 
 async def test_key_from_the_argument(sdk: FakeSDK):
