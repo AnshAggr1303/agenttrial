@@ -1,5 +1,6 @@
 """Acceptance tests for spec 007, rules 4 and 5: the plain-English lines about what changed,
-and the summary, which is the first of them shortened to its action.
+and the summary, which is the first of them shortened to its action. Without any, it says
+whether the most common path changed (spec 009, rule 6).
 
 `diff_paths` is imported inside a helper: until it exists, each test fails by itself. The
 paths, ops and rates behind the lines are tested in test_diff_paths.py.
@@ -199,14 +200,37 @@ def test_rule5_summary_keeps_odd_tool_names_whole(tool: str):
     [
         ([["a"]], [["a"]]),
         ([[]], [[]]),
-        # The most common path changed, but "b" only went from 40% to 60%.
-        ([["a"]] * 6 + [["a", "b"]] * 4, [["a"]] * 4 + [["a", "b"]] * 6),
+        # Other paths became more common, but not the most common one.
+        ([["a"]] * 9 + [["a", "b"]], [["a"]] * 7 + [["a", "b"]] * 3),
     ],
-    ids=["same runs", "no tool calls", "top paths differ"],
+    ids=["same runs", "no tool calls", "same top path"],
 )
 def test_rule5_same_path_when_nothing_is_notable(old: list[ToolPath], new: list[ToolPath]):
     d = diff_one(old, new)
     assert (d.notable, d.summary) == ([], "same path")
+
+
+# Spec 009, rule 6. That a notable line wins is shown by the tests above: the top paths
+# differ in most of them.
+@pytest.mark.parametrize(
+    ("old", "new", "options"),
+    [
+        # "b" only went from 40% to 60%.
+        ([["a"]] * 6 + [["a", "b"]] * 4, [["a"]] * 4 + [["a", "b"]] * 6, {}),
+        # The same tools at the same rates.
+        ([["a"]] * 6 + [["a"] * 2] * 4, [["a"]] * 4 + [["a"] * 2] * 6, {}),
+        # One of the paths has no calls, and the change is below the option.
+        (using("a", 4, 10), using("a", 8, 10), {"min_rate_change": 0.5}),
+        # The top old path wins a tie.
+        ([["a"], ["b"]], [["a"], ["b"], ["b"]], {}),
+    ],
+    ids=["other tools", "one more call", "from no calls", "after a tie"],
+)
+def test_spec009_rule6_top_path_changed(
+    old: list[ToolPath], new: list[ToolPath], options: dict[str, Any]
+):
+    d = diff_one(old, new, **options)
+    assert (d.notable, d.summary) == ([], "top path changed")
 
 
 # The option

@@ -22,7 +22,14 @@ from concurrent.futures import Executor
 from types import CoroutineType
 from typing import Any, Generic, ParamSpec, TypeVar, cast, overload
 
-from agenttrial.adapters.recorder import Call, clean_text, current, describe_error, recording
+from agenttrial.adapters.recorder import (
+    Call,
+    RunInfo,
+    clean_text,
+    current,
+    describe_error,
+    recording,
+)
 from agenttrial.format import Conversation, Outcome, Turn
 
 _log = logging.getLogger("agenttrial")
@@ -459,7 +466,7 @@ async def run_agent(
     messages = copy.deepcopy(messages)
 
     func = cast("Callable[[list[dict[str, Any]]], Any]", agent._func)
-    with recording() as recorder:
+    with recording(RunInfo(test_id=test_id, run_index=run_index)) as recorder:
         reply, failure, seconds = await _supervised(func, messages, executor, timeout_s, cleanup_s)
 
     text, error = "", None
@@ -506,6 +513,17 @@ def agent(*, version: str) -> Callable[[Callable[P, R]], AgentRun[P, R]]:
         return AgentRun(func, version)
 
     return decorate
+
+
+def current_run() -> RunInfo | None:
+    """Which run we are in, or None outside a run.
+
+    For seeding a simulated agent's randomness, or for logging. Don't let the agent
+    behave differently per test: it would no longer be the agent you ship, and the
+    verdict would be meaningless.
+    """
+    recorder = current()
+    return None if recorder is None else recorder.run
 
 
 def record_usage(

@@ -43,7 +43,7 @@ class PathDiff(_Model):
     ops: list[PathOp]
     tool_rates: list[ToolRate]  # largest change first
     notable: list[str]  # plain English, most important first
-    summary: str  # the action of the first notable line
+    summary: str  # the first notable line's action, or whether the top path changed
     old_valid: int
     new_valid: int
     old_errors: int  # crashed runs: in no path, rate or average

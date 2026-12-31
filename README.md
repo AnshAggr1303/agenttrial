@@ -7,6 +7,17 @@ version, and get one verdict per test: **regression**, **improvement**, **no cha
 > Status: pre-alpha. The common format, test suites, the SDK decorators, the runner, the
 > evaluators, the verdict engine and the path diff are in; the CLI is next.
 
+## Try the demo
+
+No API key needed. A support bot gets a shorter prompt, and AgentTrial catches what broke:
+
+```bash
+uv sync
+uv run python examples/payease/run_demo.py
+```
+
+[examples/payease](examples/payease/README.md) shows the output and explains it.
+
 ## Why
 
 Agents are random. The same agent can pass a test 15 times out of 20 today and

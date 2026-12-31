@@ -42,7 +42,8 @@ d.summary  # "skipped check_txn_status"
    "now calls B before A". Plus "average tool calls 2.0 -> 3.4" when the mean changed by
    at least 1 call.
 5. **summary**: the first notable line shortened to its action (e.g. "skipped
-   check_txn_status"), or "same path" when nothing is notable. This is what the CLI prints
+   check_txn_status"). When nothing is notable: "top path changed" if the two most common
+   paths differ, else "same path" (`notable` stays empty). This is what the CLI prints
    on the verdict row.
 6. If either version has no valid runs: `top_old`/`top_new` may be None, `ops` and
    `notable` are empty, and `summary` explains it (e.g. "no valid runs in new").
