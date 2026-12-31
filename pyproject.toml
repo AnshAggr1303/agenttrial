@@ -43,7 +43,7 @@ dev = [
     "ruff>=0.6",
     "pyright>=1.1.380",
     "pre-commit>=3.7",
-    "types-pyyaml>=6.0",
+    "types-pyyaml>=6.0.12.20261226",
 ]
 
 [tool.ruff]
