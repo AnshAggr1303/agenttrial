@@ -141,7 +141,7 @@ class AnthropicJudge:
             anthropic = importlib.import_module("anthropic")
         except ImportError as exc:
             raise ImportError(
-                "AnthropicJudge needs the anthropic package: pip install agenttrial[anthropic]"
+                "AnthropicJudge needs the anthropic package: pip install anthropic"
             ) from exc
         if api_key is None:
             api_key = os.environ.get("ANTHROPIC_API_KEY")

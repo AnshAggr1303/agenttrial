@@ -1,0 +1,6 @@
+# From the root of the repository:
+#   uv run agenttrial run --config examples/payease/agenttrial.yaml
+# Paths here are relative to this file's directory.
+suite: tests.yaml
+old: agent.py:v1
+new: agent.py:v2
