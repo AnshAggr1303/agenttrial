@@ -18,6 +18,8 @@ from decimal import Decimal
 from numbers import Real
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict
+
 from agenttrial.format import TokenUsage, ToolCall
 
 _log = logging.getLogger("agenttrial")
@@ -130,6 +132,15 @@ def _cost(value: object) -> float | None:
     return cost
 
 
+class RunInfo(BaseModel):
+    """Which run the code is in, as given to `.run` or by `run_suite`. Read-only."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    test_id: str | None = None
+    run_index: int | None = None
+
+
 class Recorder:
     """Everything recorded during one run.
 
@@ -137,7 +148,8 @@ class Recorder:
     sum on reading, so no lock is needed and nothing gets lost.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, run: RunInfo | None = None) -> None:
+        self.run = run or RunInfo()
         self._calls: list[Call] = []
         self._usage: list[tuple[int | None, int | None, float | None]] = []
 
@@ -207,9 +219,9 @@ def current() -> Recorder | None:
 
 
 @contextmanager
-def recording() -> Iterator[Recorder]:
+def recording(run: RunInfo | None = None) -> Iterator[Recorder]:
     """Record into a new Recorder, then restore the previous one (runs can nest)."""
-    recorder = Recorder()
+    recorder = Recorder(run)
     token = _current.set(recorder)
     try:
         yield recorder

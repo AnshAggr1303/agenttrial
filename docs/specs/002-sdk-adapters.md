@@ -37,8 +37,9 @@ conv = await payease_bot.run([{"role": "user", "text": "My payment failed"}])
 - `src/agenttrial/adapters/recorder.py`: a recorder held in a `contextvars.ContextVar`,
   so parallel runs never mix up their tool calls.
 - `src/agenttrial/adapters/sdk.py`: `tool`, `agent`, `record_usage`.
-- Export `tool`, `agent`, `record_usage`, `AgentRun` (the type `agent` returns) and
-  `AgentRunError` (a `RuntimeError`, see rule 5) from `agenttrial/__init__.py`.
+- Export `tool`, `agent`, `record_usage`, `AgentRun` (the type `agent` returns),
+  `AgentRunError` (a `RuntimeError`, see rule 5), `current_run` and `RunInfo` (rule 10)
+  from `agenttrial/__init__.py`.
 
 ## Rules
 
@@ -74,6 +75,12 @@ conv = await payease_bot.run([{"role": "user", "text": "My payment failed"}])
    `repr(...)`.
 8. 20 concurrent `.run` calls (via `asyncio.gather`) each return only their own tool calls.
 9. No API keys or secrets are logged. No new runtime dependency.
+10. `agenttrial.current_run() -> RunInfo | None` says which run the code is in: None outside
+    a run; inside an agent or tool (sync, async, threads, child tasks) a read-only `RunInfo`
+    with `test_id: str | None` and `run_index: int | None`, as given to `.run` or by
+    `run_suite` (both None if none were given). A nested run sees its own, and the outer one
+    comes back afterwards. It is for seeding and logging: an agent that behaves differently
+    per test makes the verdict meaningless.
 
 ## Out of scope
 

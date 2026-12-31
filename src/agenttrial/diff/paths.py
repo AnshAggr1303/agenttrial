@@ -65,7 +65,10 @@ def _diff_test(
             *_flip_notes(top_old.path, top_new.path),
             *_mean_notes(old, new),
         ]
-        summary = notes[0][1] if notes else "same path"
+        if notes:
+            summary = notes[0][1]
+        else:
+            summary = "same path" if top_old.path == top_new.path else "top path changed"
     return PathDiff(
         test_id=test_id,
         top_old=top_old,
