@@ -25,6 +25,8 @@ class Settings(BaseModel):
     suite: str = "tests.yaml"
     old: str | None = None
     new: str | None = None
+    old_dir: str | None = None  # where that version starts
+    new_dir: str | None = None
     runs: int | None = Field(default=None, ge=1, le=1000)
     concurrency: int = Field(default=5, ge=1)
     max_cost_usd: float | None = Field(default=None, ge=0)
@@ -64,7 +66,9 @@ def load_settings(config: str | None, flags: dict[str, Any]) -> tuple[Settings, 
 
     bases = {side: Path(".") if side in given else base for side in ("old", "new")}
     for key, value in written.items():
-        is_path = key in ("suite", "out_dir") or (key in ("old", "new") and is_file(str(value)))
+        is_path = key in ("suite", "out_dir", "old_dir", "new_dir") or (
+            key in ("old", "new") and is_file(str(value))
+        )
         if is_path and value is not None and base != Path("."):
             written[key] = str(base / value)
     return Settings.model_validate({**written, **given}), bases
