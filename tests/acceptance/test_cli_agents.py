@@ -628,3 +628,283 @@ def test_calling_process_is_left_as_it_was(
     assert [name for name, module in modules.items() if sys.modules.get(name) is not module] == []
     if loaded:
         assert sys.modules["atx_shared"].prompt is modules["atx_shared.prompt"]
+
+
+# Environment variables. Each agent is loaded with those the command started with. The runs
+# share one environment with the changes of both, and a warning if these differ.
+
+KEY = "sk-ant-test-FAKE-old-1234567890"
+OTHER_KEY = "sk-ant-test-FAKE-new-0987654321"
+# Like python-dotenv's load_dotenv(): a variable that exists already is kept.
+LOAD_DOTENV = """\
+for line in (HERE / '.env').read_text().split():
+    os.environ.setdefault(*line.split('=', 1))"""
+DELETE = "del os.environ['ATX_MODE']"
+MODE = "repr(os.environ.get('ATX_MODE'))"
+
+
+def put(value: str, name: str = "ATX_MODE") -> str:
+    return f"os.environ[{name!r}] = {value!r}"
+
+
+@pytest.fixture
+def env_cli(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> Cli:
+    """`cli` without any of our variables, before and after the test."""
+    for name in ("ATX_MODE", "ATX_MODEL", "ATX_REGION", "ATX_AGREED", "ATX_API_KEY"):
+        monkeypatch.setenv(name, "")  # deleting alone would not clean up a new variable
+        monkeypatch.delenv(name)
+    return cli
+
+
+def write_env_agents(cli: Cli, old: str, new: str, **more: str) -> tuple[str, str]:
+    """old/agent.py and new/agent.py, which run this code while they load."""
+    return (
+        write_agent(cli, "old/agent.py", "one", old, **more),
+        write_agent(cli, "new/agent.py", "two", new, **more),
+    )
+
+
+def assert_warned(err: str, *names: str) -> None:
+    said = squash(err)
+    assert said.count("warning") == 1, err
+    for words in (*names, "both versions", "same value"):
+        assert squash(words) in said, err
+
+
+def saved_text(cli: Cli) -> str:
+    files = [file for file in (cli.cwd / "runs").rglob("*") if file.is_file()]
+    assert files
+    return "\n".join(file.read_text(encoding="utf-8") for file in files)
+
+
+@pytest.mark.parametrize("dotenv", [False, True], ids=["setdefault", "dotenv"])
+@both_ways
+def test_variable_read_while_loading_is_each_versions_own(
+    old: str, new: str, dotenv: bool, env_cli: Cli
+):
+    cli = env_cli
+    references = []
+    for root, value in (("old", old), ("new", new)):
+        cli.write(f"{root}/.env", f"ATX_MODE={value}\n")
+        change = LOAD_DOTENV if dotenv else f"os.environ.setdefault('ATX_MODE', {value!r})"
+        read = "ANSWER = os.environ['ATX_MODE']"
+        references.append(write_agent(cli, f"{root}/agent.py", root, change, read))
+    done = compare(cli, *references)
+    assert_right_verdict(Result(done.code, done.out, ""), old, new)
+    assert_warned(done.err, "ATX_MODE")
+
+
+@pytest.mark.parametrize(
+    ("start", "change"),
+    [(None, put("changed")), ("start", put("changed")), ("start", DELETE)],
+    ids=["set", "changed", "deleted"],
+)
+def test_new_is_loaded_with_the_environment_of_the_start(
+    start: str | None, change: str, env_cli: Cli, monkeypatch: pytest.MonkeyPatch
+):
+    if start is not None:
+        monkeypatch.setenv("ATX_MODE", start)
+    read = f"ANSWER = {MODE}"
+    done = compare(env_cli, *write_env_agents(env_cli, f"{read}\n{change}", read), runs=1)
+    assert replies(env_cli, done.out) == ({repr(start)}, {repr(start)})
+
+
+@pytest.mark.parametrize(
+    ("start", "old", "new", "during", "warned"),
+    [
+        pytest.param(None, put("a-value"), "", "a-value", True, id="only old sets"),
+        pytest.param(None, "", put("b-value"), "b-value", True, id="only new sets"),
+        pytest.param("start", put("a-value"), "", "a-value", True, id="only old changes"),
+        pytest.param("start", "", put("b-value"), "b-value", True, id="only new changes"),
+        pytest.param("start", DELETE, "", None, True, id="only old deletes"),
+        pytest.param("start", "", DELETE, None, True, id="only new deletes"),
+        pytest.param(None, put("a-value"), put("b-value"), "b-value", True, id="set differently"),
+        pytest.param("start", put("a-value"), DELETE, None, True, id="old changes, new deletes"),
+        pytest.param(
+            "start", DELETE, put("b-value"), "b-value", True, id="old deletes, new changes"
+        ),
+        pytest.param(None, put(""), "", "", True, id="empty is not the same as missing"),
+        pytest.param("start", put(""), DELETE, None, True, id="empty is not deleted"),
+        pytest.param(None, put("a-value"), put("a-value"), "a-value", False, id="same set"),
+        pytest.param("start", put("a-value"), put("a-value"), "a-value", False, id="same change"),
+        pytest.param("start", DELETE, DELETE, None, False, id="same deleted"),
+        pytest.param("start", "", "", "start", False, id="nothing"),
+        pytest.param("start", put("start"), "", "start", False, id="set to what it was"),
+        pytest.param(None, f"{put('a-value')}\n{DELETE}", "", None, False, id="set and deleted"),
+    ],
+)
+def test_runs_share_the_changes_of_both(
+    start: str | None,
+    old: str,
+    new: str,
+    during: str | None,
+    warned: bool,
+    env_cli: Cli,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    if start is not None:
+        monkeypatch.setenv("ATX_MODE", start)
+    before = dict(os.environ)
+    done = compare(env_cli, *write_env_agents(env_cli, old, new, answer=MODE), runs=1)
+    assert replies(env_cli, done.out) == ({repr(during)}, {repr(during)})
+    if warned:
+        assert_warned(done.err, "ATX_MODE")
+        assert "-value" not in done.err
+    else:
+        assert done.err == ""
+    assert dict(os.environ) == before
+
+
+@pytest.mark.parametrize("new_key", [KEY, OTHER_KEY], ids=["same key", "other key"])
+def test_key_from_a_dotenv_file_is_there_during_the_runs(new_key: str, env_cli: Cli):
+    cli = env_cli
+    cli.write("old/.env", f"ATX_API_KEY={KEY}\n")
+    cli.write("new/.env", f"ATX_API_KEY={new_key}\n")
+    # `environ` was imported while loading, and a child process sees the real environment.
+    child = "import os; print(os.environ.get('ATX_API_KEY'))"
+    inside = (
+        "import subprocess; child = subprocess.run("
+        f"[sys.executable, '-I', '-S', '-c', {child!r}], capture_output=True, text=True).stdout"
+    )
+    load = f"from os import environ\n{LOAD_DOTENV}"
+    answer = f"repr([key == {new_key!r} for key in (environ.get('ATX_API_KEY'), child.strip())])"
+    references = write_env_agents(cli, load, load, inside=inside, answer=answer)
+    done = compare(cli, *references, "--details", runs=1)
+    assert replies(cli, done.out) == ({"[True, True]"}, {"[True, True]"})
+    if new_key == KEY:
+        assert done.err == ""
+    else:
+        assert_warned(done.err, "ATX_API_KEY")
+    for text in (done.out, done.err, saved_text(cli)):
+        assert KEY not in text
+        assert OTHER_KEY not in text
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [(), ("--quiet",), ("--json", "-"), ("--quiet", "--json", "-")],
+    ids=["plain", "quiet", "json", "quiet json"],
+)
+def test_one_warning_before_the_runs_names_the_variables(flags: tuple[str, ...], env_cli: Cli):
+    same = put("agreed-value", "ATX_AGREED")
+    old = [same, put("old-value"), put("old-value", "ATX_REGION"), put(KEY, "ATX_API_KEY")]
+    new = [same, put("new-value"), put("new-value", "ATX_MODEL"), put(OTHER_KEY, "ATX_API_KEY")]
+    references = write_env_agents(
+        env_cli,
+        "\n".join(old),
+        "\n".join(new),
+        inside="print('agent-called', file=sys.stderr)",
+        answer="'good'",
+    )
+    done = compare(env_cli, *references, *flags, runs=1)
+    assert done.code == 0, done
+    warning, called, _ = done.err.partition("agent-called")
+    assert called
+    assert_warned(warning, "ATX_MODE", "ATX_REGION", "ATX_MODEL", "ATX_API_KEY")
+    for text in (done.out, done.err.removeprefix(warning)):
+        assert "samevalue" not in squash(text)
+    assert "ATX_AGREED" not in done.err
+    for text in (done.out, done.err, saved_text(env_cli)):
+        for value in ("agreed-value", "old-value", "new-value", KEY, OTHER_KEY):
+            assert value not in text
+    if "--json" in flags:
+        assert json.loads(done.out)["tests"]
+
+
+SHARED = "sys.path.insert(0, str(HERE.parent / 'old')); from atx_shared.prompt import ANSWER"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "inside", "args", "code"),
+    [
+        pytest.param("", "", "pass", (), 0, id="fine"),
+        pytest.param("", "", put("later"), (), 0, id="changed during the runs"),
+        pytest.param("", "", "raise RuntimeError('down')", (), 0, id="agents crash"),
+        pytest.param("raise RuntimeError('down')", "", "pass", (), 2, id="old fails"),
+        pytest.param("", "raise RuntimeError('down')", "pass", (), 2, id="new fails"),
+        pytest.param("", "raise SystemExit(0)", "pass", (), 2, id="new exits"),
+        pytest.param("", "raise KeyboardInterrupt", "pass", (), 130, id="interrupted"),
+        pytest.param("", "", "pass", ("--new", "new/agent.py:nope"), 2, id="no such agent"),
+        pytest.param("", "", "pass", ("--new", "old/agent.py:bot"), 2, id="equal versions"),
+        pytest.param(SHARED, SHARED, "pass", (), 2, id="shared module"),
+        pytest.param("", "", "pass", ("--out-dir", "tests.yaml"), 2, id="cannot save"),
+    ],
+)
+def test_environment_is_restored(
+    old: str,
+    new: str,
+    inside: str,
+    args: tuple[str, ...],
+    code: int,
+    env_cli: Cli,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ATX_REGION", "start")
+    monkeypatch.setenv("ATX_MODEL", "start")
+    write_shared(env_cli, "old", "good")
+    change = "\n".join(
+        (put("a-value"), put("a-value", "ATX_REGION"), "del os.environ['ATX_MODEL']")
+    )
+    references = write_env_agents(
+        env_cli, f"{change}\n{old}", f"{change}\n{new}", inside=inside, answer="'good'"
+    )
+    environ, before = os.environ, dict(os.environ)
+    done = compare(env_cli, *references, *args, runs=1)
+    assert done.code == code, done
+    assert os.environ is environ
+    assert dict(os.environ) == before
+
+
+@pytest.mark.parametrize("side", ["old", "new"])
+def test_key_in_an_import_error_is_not_printed(side: str, env_cli: Cli):
+    # Our messages hide the keys in the environment. This one is gone from it again.
+    fails = (
+        f"{put(KEY, 'ATX_API_KEY')}\nraise RuntimeError(f'refused {{os.environ[\"ATX_API_KEY\"]}}')"
+    )
+    references = write_env_agents(env_cli, *((fails, "") if side == "old" else ("", fails)))
+    done = env_cli.refused(
+        "run", "--old", references[0], "--new", references[1], says=("RuntimeError", "refused")
+    )
+    assert KEY not in done.err
+
+
+def test_keys_of_both_versions_are_hidden_in_the_report(env_cli: Cli):
+    # Each version kept its own key when it was loaded, and only new's is in the environment.
+    for root, key in (("old", KEY), ("new", OTHER_KEY)):
+        env_cli.write(f"{root}/.env", f"ATX_API_KEY={key}\n")
+    load = f"{LOAD_DOTENV}\nMINE = os.environ['ATX_API_KEY']"
+    references = write_env_agents(
+        env_cli, load, load, inside="agenttrial.tool(lambda: None, name=MINE)()", answer="'good'"
+    )
+    done = compare(env_cli, *references, "--details", "--json", "report.json")
+    report = (env_cli.cwd / "report.json").read_text(encoding="utf-8")
+    assert "[redacted]" in report
+    for text in (done.out, done.err, report):
+        assert KEY not in text
+        assert OTHER_KEY not in text
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("agent.py", "agent.py"), ("agent", "agent"), ("agent.py", "agent"), ("agent", "agent.py")],
+)
+def test_environment_of_two_agents_in_one_file(
+    old: str, new: str, env_cli: Cli, monkeypatch: pytest.MonkeyPatch
+):
+    cli = env_cli
+    monkeypatch.setenv("ATX_REGION", "start")
+    count = "with (HERE / 'loads.log').open('a') as log: log.write('loaded\\n')"
+    change = f"{put('a-value')}\ndel os.environ['ATX_REGION']"
+    answer = "repr([os.environ.get('ATX_MODE'), os.environ.get('ATX_REGION')])"
+    write_agent(cli, "agent.py", "one", count, change, answer=answer)
+    with (cli.cwd / "agent.py").open("a") as file:
+        file.write(
+            f"\n@agenttrial.agent(version='two')\nasync def bot2(messages):\n    return {answer}\n"
+        )
+    before = dict(os.environ)
+    done = compare(cli, f"{old}:bot", f"{new}:bot2", runs=1)
+    seen = "['a-value', None]"
+    assert replies(cli, done.out) == ({seen}, {seen})
+    assert (cli.cwd / "loads.log").read_text().splitlines() == ["loaded"]
+    assert done.err == ""
+    assert dict(os.environ) == before
