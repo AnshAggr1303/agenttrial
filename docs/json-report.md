@@ -13,8 +13,12 @@ The report holds no conversation text: no inputs, replies, tool arguments, tool 
 error messages. It does hold test ids, tool names, version strings and your settings.
 Values of environment variables that look like keys (a name with `API_KEY` or `APIKEY`, or
 ending in `_KEY`, `_TOKEN`, `_SECRET` or `PASSWORD`; at least 6 characters) are replaced by
-`[redacted]`. Other secrets are not recognised. The other files of the run directory
-(`results.json`, the conversations) do hold the conversations and are not redacted.
+`[redacted]`. Other secrets are not recognised.
+
+The other files that `agenttrial run` saves (`results.json`, the conversations) do hold the
+conversations. Keys are redacted in them too, also keys that an agent's own code loaded. The
+limit: a key that an agent sets and removes again within one run can't be known. What an agent
+itself writes to stderr is not filtered.
 
 ## Version
 
@@ -45,6 +49,8 @@ are made up):
     "suite": "examples/payease/tests.yaml",
     "old": "examples/payease/agent.py:v1",
     "new": "examples/payease/agent.py:v2",
+    "old_dir": "/home/you/agenttrial",
+    "new_dir": "/home/you/agenttrial",
     "runs": null,
     "concurrency": 5,
     "max_cost_usd": null,
@@ -228,6 +234,7 @@ After the config file and the flags. A path from a config file starts at that fi
 | --- | --- | --- |
 | `suite` | Path of the suite file | never |
 | `old`, `new` | The agent references | never |
+| `old_dir`, `new_dir` | The directory each version started in: the one used, also when no flag or config set it | never |
 | `runs` | Runs per version for every test | each test uses its own number |
 | `concurrency` | Runs at once | never |
 | `max_cost_usd` | Budget in US dollars | there is no budget |
