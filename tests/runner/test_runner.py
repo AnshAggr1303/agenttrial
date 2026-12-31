@@ -13,6 +13,7 @@ import pytest
 import agenttrial
 from agenttrial import AgentRunError, TestSuite, agent, record_usage, run_suite
 from agenttrial.runner import load_results
+from agenttrial.runner.runner import Version, run_versions
 
 Messages = list[dict[str, Any]]
 
@@ -185,3 +186,29 @@ async def test_each_stuck_thread_retires_only_its_own_pool(tmp_path: Path):
         release.set()
     found = [*results.tests["t"].old, *results.tests["t"].new]
     assert sum(conversation.outcome.error is None for conversation in found) == 38
+
+
+async def test_runs_made_elsewhere_are_scheduled_like_the_others(tmp_path: Path):
+    """The seam that the CLI uses: interleaved, and one budget for both versions."""
+    asked: list[tuple[str, int]] = []
+
+    def version(name: str) -> Version:
+        async def make(messages: list[dict[str, Any]], test_id: str, run_index: int):
+            asked.append((name, run_index))
+            done = await agenttrial.agent(version=name)(lambda messages: "hi").run(
+                messages, test_id=test_id, run_index=run_index
+            )
+            return done.model_copy(update={"cost_usd": 0.01})
+
+        return Version(name, make)
+
+    results = await run_versions(
+        suite(runs=5),
+        old=version("one"),
+        new=version("two"),
+        concurrency=1,
+        max_cost_usd=0.025,
+        runs_dir=tmp_path,
+    )
+    assert asked == [("one", 0), ("two", 0), ("one", 1)]
+    assert results.stopped_reason == "budget"

@@ -130,6 +130,10 @@ def run(
         typer.Option(help="Label that fails, repeatable. Default: REGRESSION, INSUFFICIENT_DATA."),
     ] = None,
     out_dir: Annotated[str | None, typer.Option(help="Where runs are saved.")] = None,
+    old_dir: Annotated[
+        str | None, typer.Option(help="Where the old version starts. Default: its project.")
+    ] = None,
+    new_dir: Annotated[str | None, typer.Option(help="The same for the new one.")] = None,
     json_to: Json = None,
     details: Details = False,
     quiet: Annotated[bool, typer.Option("--quiet", help="No progress bar.")] = False,
@@ -148,23 +152,19 @@ def run(
         "margin": margin,
         "fail_on": fail_on or None,
         "out_dir": out_dir,
+        "old_dir": old_dir,
+        "new_dir": new_dir,
     }
 
     def body() -> int:
         given = {name: value for name, value in flags.items() if value is not None}
-        stdout = sys.stdout
-        # With `--json -` only the report may be on stdout: an agent's prints go to stderr.
-        quieted = contextlib.redirect_stdout(sys.stderr) if json_to == "-" else None
-        with quieted or contextlib.nullcontext():
-            settings, bases = load_settings(config, given)
-            # Resolved now: an agent may change the current directory.
-            json_file = None if json_to in (None, "-") else Path(json_to).absolute()
+        settings, bases = load_settings(config, given)
+        json_file = None if json_to in (None, "-") else Path(json_to)
 
-            def finish(report: Report) -> None:
-                _show(report, details=details, json_to=json_to, json_file=json_file, stdout=stdout)
+        def finish(report: Report) -> None:
+            _show(report, details=details, json_to=json_to, json_file=json_file, stdout=sys.stdout)
 
-            with prepare(settings, bases) as job:
-                return execute(job, quiet=quiet, finish=finish).exit_code
+        return execute(prepare(settings, bases), quiet=quiet, finish=finish)
 
     _exit_with(body)
 
