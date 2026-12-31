@@ -20,6 +20,11 @@ from agenttrial.cli.run import execute, prepare
 from agenttrial.cli.text import CliError, clean, forgetting_keys, redact
 from agenttrial.suite import SuiteError
 
+_IDENTICAL = (
+    "warning: old and new behaved identically in every run. Check they really differ "
+    "(shared settings or imports?)"
+)
+
 app = typer.Typer(
     add_completion=False,
     # Pretty tracebacks print local variables, and with them API keys.
@@ -76,11 +81,13 @@ def _show(
 ) -> None:
     if json_to == "-":
         print(to_json(report), file=stdout)
-        return
-    # Written first: a failure here must not follow a printed "exit 0" or "exit 1".
-    if json_file is not None:
-        json_file.write_text(to_json(report) + "\n", encoding="utf-8")
-    print_report(report, details=details)
+    else:
+        # Written first: a failure here must not follow a printed "exit 0" or "exit 1".
+        if json_file is not None:
+            json_file.write_text(to_json(report) + "\n", encoding="utf-8")
+        print_report(report, details=details)
+    if report.identical_behavior:
+        typer.echo(_IDENTICAL, err=True)
 
 
 def _version(wanted: bool) -> None:

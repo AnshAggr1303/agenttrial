@@ -4,10 +4,10 @@ This GitHub Actions workflow runs on a pull request and compares two agents of y
 `old`, what you have now, and `new`, the change you propose. It assumes `agent.py`,
 `tests.yaml` and `prompts/` at the root of your repository.
 
-## Both versions in one project
+## Both versions in one file
 
-The two agents share their code and differ only in what you are trying out, here the prompt
-file. This is `agent.py`, with the prompts in `prompts/v1.md` and `prompts/v2.md`:
+Old and new must be two agents in one file. They share their code and differ only in what you
+are trying out, here the prompt file. This is `agent.py`, with the prompts in `prompts/v1.md` and `prompts/v2.md`:
 
 ```python
 from pathlib import Path
@@ -48,6 +48,23 @@ point `new` at it. After merging, `new` becomes `old`: the next pull request poi
 
 This only catches differences between the two objects. A change in code they share, such as
 `reply` above, affects both versions alike and is not seen.
+
+If your versions are in two files or folders, write one file that imports both, say
+`from bots.v1.agent import old` and `from bots.v2.agent import new`, and name that file for
+`--old` and `--new`. Let each version import its own modules by full or relative name
+(`from .prompts import ...`).
+
+## Make sure the versions are really different
+
+Agents in one file share the process, also when they are imported from two folders. If both
+set something in a shared module (`llm.MODEL = ...`) or the same environment variable, or
+each folder has a module of the same name, both versions get the same value: the one set
+last, or the one loaded first. So pass settings with each call, as `reply` above takes
+`prompt` and `model`, and don't keep them in module-level variables.
+
+AgentTrial prints a warning if old and new gave the same replies and called the same tools
+with the same arguments in every run. It only catches this when every run is identical, so
+with a real model, whose replies vary, it can miss it.
 
 ## The workflow
 
@@ -127,8 +144,10 @@ and a run may be several model requests. With `--judge`, add up to one judge cal
 run of a test that has a `judge` rubric.
 
 `--max-cost` (US dollars) stops starting new runs once the reported cost is above it. It only
-sees what your agent reports with `agenttrial.record_usage(cost_usd=...)`, not the judge
-calls, and runs already going still finish. Set a spending limit at your model provider too.
+works if your agent reports its cost with `agenttrial.record_usage(cost_usd=...)`. The
+`agent.py` above doesn't, so the flag in the workflow has no effect until you add that call.
+The judge calls are not counted, and runs already going still finish. Set a spending limit at
+your model provider too.
 
 ## API keys and forks
 

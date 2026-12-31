@@ -64,28 +64,13 @@ def test_file_named_like_a_standard_module():
 
 def test_key_set_during_the_runs_stays_hidden(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("ATX_API_KEY", raising=False)
-    old, new = write("old.py"), write("new.py")
+    reference = write("agent.py")
     # An error from the runs is only printed once the environment has been restored.
     with forgetting_keys():
-        with loaded_agents(old, new, old_base=Path.cwd(), new_base=Path.cwd()):
+        with loaded_agents(reference, reference, old_base=Path.cwd(), new_base=Path.cwd()):
             os.environ["ATX_API_KEY"] = "value-123456"
         assert "ATX_API_KEY" not in os.environ
         assert redact("got value-123456") == "got [redacted]"
-
-
-@pytest.mark.parametrize(
-    ("old", "new"),
-    [
-        # Which module wins depends on the order.
-        ("sys.path[:0] = ['a', 'b']", "sys.path[:0] = ['b', 'a']"),
-        # A second copy in front counts, though the entry was there already.
-        ("sys.path.insert(0, str(HERE / 'a'))", "sys.path.insert(0, str(HERE / 'b'))"),
-    ],
-    ids=["order", "already on the path"],
-)
-def test_different_paths_are_refused(old: str, new: str):
-    sys.path.extend(str(Path.cwd() / name) for name in ("a", "b"))
-    assert "#24" in refusal(write("old.py", old), write("new.py", new))
 
 
 def test_module_that_is_not_the_expected_file():
@@ -96,18 +81,26 @@ def test_module_that_is_not_the_expected_file():
     assert "Another module has this name" in refusal("atx_bot:bot", "atx_bot:bot")
 
 
-def test_module_that_only_a_finder_knows_is_checked_after_loading():
-    write("elsewhere/real.py")
+@pytest.fixture
+def hidden(monkeypatch: pytest.MonkeyPatch) -> str:
+    """A module name that only a custom finder knows, for `elsewhere/real.py`."""
+    file = Path(write("elsewhere/real.py").removesuffix(":bot")).resolve()
 
     class Finder:
         def find_spec(self, name: str, path: object, target: object = None) -> ModuleSpec | None:
-            if name != "atx_hidden":
-                return None
-            return spec_from_file_location(name, Path("elsewhere/real.py").resolve())
+            return spec_from_file_location(name, file) if name == "atx_hidden" else None
 
-    finder = Finder()
-    sys.meta_path.append(finder)
-    try:
-        assert "#24" in refusal(write("old.py"), "atx_hidden:bot")
-    finally:
-        sys.meta_path.remove(finder)
+    monkeypatch.setattr(sys, "meta_path", [*sys.meta_path, Finder()])
+    return "atx_hidden:bot"
+
+
+def test_finder_module_is_checked_after_loading(hidden: str):
+    assert "#24" in refusal(write("old.py"), hidden)
+    assert "#24" in refusal(hidden, "old.py:bot")
+
+
+def test_finder_module_may_be_the_other_file(hidden: str):
+    file = "elsewhere/real.py:bot"
+    for old, new in ((hidden, file), (file, hidden)):
+        with loaded_agents(old, new, old_base=Path.cwd(), new_base=Path.cwd()) as agents:
+            assert agents[0] is agents[1]

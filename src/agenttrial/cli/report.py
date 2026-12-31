@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 from collections import Counter
@@ -15,6 +16,7 @@ from agenttrial.cli.config import Settings
 from agenttrial.cli.text import CliError, redact_data
 from agenttrial.diff import PathDiff
 from agenttrial.evals import RunScore, ScoreReport
+from agenttrial.format import Conversation
 from agenttrial.runner import RunResults
 from agenttrial.runner.models import StoppedReason
 from agenttrial.suite import TestSuite
@@ -78,6 +80,7 @@ class Report(_Model):
     settings: ReportSettings
     counts: dict[Label, int]
     tests: list[TestReport]
+    identical_behavior: bool
     cost: Cost
     # None: tests have a judge rubric, but no judge was configured to check it.
     judge: JudgeUsage | None
@@ -98,6 +101,31 @@ def _side(scores: list[RunScore]) -> SideScores:
         errors=statuses["error"],
         failed_checks=dict(failed),
     )
+
+
+def identical_behavior(results: RunResults) -> bool:
+    """Whether old and new did the same in every run number that is valid in both.
+
+    False if there is no such run: then nothing is known.
+    """
+    compared = False
+    for test in results.tests.values():
+        old = {run.run_index: _behavior(run) for run in test.old if not run.errored}
+        for run in test.new:
+            if run.errored or run.run_index not in old:
+                continue
+            if _behavior(run) != old[run.run_index]:
+                return False
+            compared = True
+    return compared
+
+
+def _behavior(run: Conversation) -> str:
+    """The replies, and the tools called with their arguments, in order."""
+    turns = [turn for turn in run.turns if turn.role == "agent"]
+    calls = [(call.name, call.args) for turn in turns for call in turn.tool_calls]
+    # As JSON, so that 1, 1.0 and true differ, and the order of keys doesn't.
+    return json.dumps([[turn.text for turn in turns], calls], sort_keys=True)
 
 
 def _cost(results: RunResults) -> Cost:
@@ -166,6 +194,7 @@ def build_report(
             )
             for case in suite.tests
         ],
+        identical_behavior=identical_behavior(results),
         cost=_cost(results),
         judge=judge,
         exit_code=130 if interrupted else code,

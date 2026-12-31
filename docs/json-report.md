@@ -182,6 +182,7 @@ are made up):
       }
     }
   ],
+  "identical_behavior": false,
   "cost": {
     "total_usd": 0.0958,
     "simulated": "all"
@@ -211,6 +212,7 @@ are made up):
 | `settings` | What the run used, see below | never |
 | `counts` | Number of tests per label, all five labels | never |
 | `tests` | One object per test, in the order of the suite | never |
+| `identical_behavior` | `true` if old and new gave the same replies and called the same tools with the same arguments, for every test and run number where both runs didn't crash or time out, and there was at least one such pair. Results, cost, tokens and latency are not compared. `true` often means that the versions don't really differ, and `run` and `report` then warn on stderr. It changes no label and no exit code | never |
 | `cost` | What the agent runs cost, see below | never |
 | `judge` | Judge usage, see below | tests have a rubric but no judge was configured |
 | `exit_code` | `0`, `1` (a label in `fail_on` was found) or `130` (interrupted) | never |

@@ -37,7 +37,7 @@ agenttrial init      # writes tests.yaml and agenttrial.yaml, never over your fi
 
 Install from GitHub: the `agenttrial` package on PyPI is someone else's.
 
-Then write `agent.py` with your old and new agent, both in one project and each with its own
+Then write `agent.py` with your old and new agent, both in that one file and each with its own
 `version=` (this one is a stand-in):
 
 ```python
@@ -79,6 +79,18 @@ uv run agenttrial run --config examples/payease/agenttrial.yaml
 | `2` | Usage, config, suite or agent-loading error |
 | `130` | Interrupted |
 
+## Make sure the versions are really different
+
+Agents in one file share the process, also when the file imports them from two folders. If
+both set something in a shared module (`llm.MODEL = ...`) or the same environment variable,
+or each folder has a module of the same name, both versions get the same value: the one set
+last, or the one loaded first. So pass settings with each call, not through module-level
+variables.
+
+`agenttrial run` prints a warning if old and new gave the same replies and called the same
+tools with the same arguments in every run. It only catches this when every run is
+identical, so with a real model, whose replies vary, it can miss it.
+
 ## Scoring
 
 `agenttrial run` (in Python: `await score_results(results, suite, judge=...)`) marks every run as pass, fail or error,
@@ -109,18 +121,13 @@ By default each test runs 20 times per version, and `RUN_MORE` is still common a
 
 What the command line doesn't handle yet:
 
-- **Comparing two checkouts** (`old/agent.py`, `new/agent.py`) isn't supported yet
-  ([#24](https://github.com/AnshAggr1303/agenttrial/issues/24)). Old and new must be in one
-  file, or in two files of one folder.
-- **Versions in two folders** of one project: write one file that imports both, say
+- **One file only:** old and new must be in one file. Two files, also of one folder, exit
+  with 2, and comparing two checkouts (`old/agent.py`, `new/agent.py`) isn't supported yet
+  ([#24](https://github.com/AnshAggr1303/agenttrial/issues/24)).
+- **Versions in two files or folders** of one project: write one file that imports both, say
   `from bots.v1.agent import old` and `from bots.v2.agent import new`, and compare those two.
   Let each import its own modules by full or relative name (`from .prompts import ...`),
   or both may get the same one.
-- **Two files** may not change environment variables while they load (say with
-  `load_dotenv()`): export them before the command, or put both agents in one file. They also
-  have to add the same project folders to `sys.path` and leave the same current directory,
-  else the command exits with 2. These checks don't see everything, e.g. a path that is added
-  and removed again ([agents.py](src/agenttrial/cli/agents.py) lists the gaps).
 - **Ctrl+C with an async agent that blocks the event loop**, e.g. with `time.sleep`: the first
   one waits until the runs already queued have had their turn. A second one ends the process
   at once.
