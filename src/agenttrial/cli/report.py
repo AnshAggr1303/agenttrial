@@ -15,7 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 import agenttrial
 from agenttrial.adapters.recorder import clean_text
 from agenttrial.cli.config import Settings
-from agenttrial.cli.text import CliError, redact
+from agenttrial.cli.text import CliError, Keys
 from agenttrial.diff import PathDiff
 from agenttrial.evals import RunScore, ScoreReport
 from agenttrial.format import Conversation
@@ -236,28 +236,29 @@ def _fixed(annotation: Any) -> bool:
     return get_origin(annotation) is Literal or any(map(_fixed, get_args(annotation)))
 
 
-def _redacted(value: Any) -> Any:
+def _redacted(value: Any, keys: Keys | None = None) -> Any:
     """Without API keys, so that the files are as safe as the terminal.
 
-    `redact` on every text that isn't ours, also in fields that are added later.
+    `keys.redact` on every text that isn't ours, also in fields that are added later.
     Ours, and kept as they are: field names, the keys of a mapping (labels, names of
     checks), the values of `Literal` fields and an `exit_reason` that is all our words.
     A key may be one of those words.
     """
+    keys = keys or Keys()  # looked up once for the whole report
     if isinstance(value, BaseModel):
         update = {
-            name: _redacted(getattr(value, name))
+            name: _redacted(getattr(value, name), keys)
             for name, field in type(value).model_fields.items()
             if not _fixed(field.annotation)
             and not (name == "exit_reason" and is_own_reason(getattr(value, name)))
         }
         return value.model_copy(update=update)
     if isinstance(value, str):
-        return redact(clean_text(value))
+        return keys.redact(clean_text(value))
     if isinstance(value, list):
-        return [_redacted(item) for item in value]
+        return [_redacted(item, keys) for item in value]
     if isinstance(value, dict):
-        return {key: _redacted(item) for key, item in value.items()}
+        return {key: _redacted(item, keys) for key, item in value.items()}
     return value
 
 

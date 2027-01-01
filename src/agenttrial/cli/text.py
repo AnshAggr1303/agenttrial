@@ -71,51 +71,78 @@ def _forms(key: str) -> set[str]:
     return {key, *(text[1:-1] for text in written)}
 
 
-def redact(text: str) -> str:
-    """Replace the values of environment variables that look like keys."""
-    # The longest first, of all keys, so that a whole form goes before its pieces.
-    forms = {form for key in _secrets() for form in _forms(key)}
-    for form in sorted(forms, key=len, reverse=True):
-        text = text.replace(form, "[redacted]")
-    return text
+class Keys:
+    """The keys to hide, looked up once.
+
+    Looking them up costs too much to do for every value, on the event loop that has to
+    answer Ctrl+C. Make one per conversation or report and don't keep it: the keys change.
+    """
+
+    def __init__(self) -> None:
+        secrets = _secrets()
+        # The longest first, of all keys, so that a whole form goes before its pieces.
+        forms = {form for key in secrets for form in _forms(key)}
+        self._forms = sorted(forms, key=len, reverse=True)
+        self._numbers = frozenset(_numbers(secrets))
+
+    def redact(self, text: str) -> str:
+        """Replace the values of environment variables that look like keys."""
+        for form in self._forms:
+            text = text.replace(form, "[redacted]")
+        return text
+
+    def clean(self, text: str, limit: int | None = 100) -> str:
+        """One safe line of text that isn't ours."""
+        # In this order: a key that was cut or escaped first would no longer be found.
+        text = self.redact(text)
+        text = "".join(
+            char
+            if char.isprintable()
+            else char.encode("unicode_escape", "backslashreplace").decode()
+            for char in text
+        )
+        if limit is not None and len(text) > limit:
+            text = text[: limit - 1] + "\u2026"
+        return text
+
+    def redact_data(self, data: Any) -> Any:
+        """`redact` on every string of plain data, keys too, and on numbers that are a key."""
+        if isinstance(data, str):
+            return self.redact(clean_text(data))
+        if isinstance(data, dict):
+            return {self.redact_data(k): self.redact_data(v) for k, v in data.items()}
+        if isinstance(data, list):
+            return [self.redact_data(item) for item in data]
+        # A number only if the whole of it is a key.
+        if isinstance(data, int | float) and data in self._numbers:
+            return "[redacted]"
+        return data
 
 
-def _is_key(number: float) -> bool:
-    """Whether the whole of a number is a key that is all digits."""
-    for key in _secrets():
+def _numbers(secrets: list[str]) -> Iterator[int]:
+    """The keys that are all digits, as the numbers they are."""
+    for key in secrets:
         if _DIGITS.fullmatch(key):
             with contextlib.suppress(ValueError):  # more digits than int() takes
                 value = int(key)  # not float(key), which rounds long ones
                 # By the number's digits: or the key 000500 would hide every 500.
-                if value >= 10 ** (_MIN_SECRET - 1) and number == value:
-                    return True
-    return False
+                if value >= 10 ** (_MIN_SECRET - 1):
+                    yield value
+
+
+def redact(text: str) -> str:
+    """`Keys.redact` for a single text."""
+    return Keys().redact(text)
 
 
 def clean(text: str, limit: int | None = 100) -> str:
-    """One safe line of text that isn't ours."""
-    # In this order: a key that was cut or escaped first would no longer be found.
-    text = redact(text)
-    text = "".join(
-        char if char.isprintable() else char.encode("unicode_escape", "backslashreplace").decode()
-        for char in text
-    )
-    if limit is not None and len(text) > limit:
-        text = text[: limit - 1] + "\u2026"
-    return text
+    """`Keys.clean` for a single text."""
+    return Keys().clean(text, limit)
 
 
 def redact_data(data: Any) -> Any:
-    """`redact` on every string of plain data, keys too, and on numbers that are a key."""
-    if isinstance(data, str):
-        return redact(clean_text(data))
-    if isinstance(data, dict):
-        return {redact_data(key): redact_data(value) for key, value in data.items()}
-    if isinstance(data, list):
-        return [redact_data(item) for item in data]
-    if isinstance(data, int | float) and _is_key(data):
-        return "[redacted]"
-    return data
+    """`Keys.redact_data` for a single value."""
+    return Keys().redact_data(data)
 
 
 def redact_conversation(conversation: Conversation) -> Conversation:
@@ -123,12 +150,13 @@ def redact_conversation(conversation: Conversation) -> Conversation:
 
     The version, test id and run number stay, as they say where the run is saved.
     """
+    keys = Keys()
     data = conversation.model_dump()
     for turn in data["turns"]:
-        turn["text"] = redact_data(turn["text"])
+        turn["text"] = keys.redact_data(turn["text"])
         for call in turn["tool_calls"]:
             # Field by field: a key may be a word like "result", which names a field.
             for name in ("name", "args", "result", "error"):
-                call[name] = redact_data(call[name])
-    data["outcome"]["error"] = redact_data(data["outcome"]["error"])
+                call[name] = keys.redact_data(call[name])
+    data["outcome"]["error"] = keys.redact_data(data["outcome"]["error"])
     return Conversation.model_validate(data)

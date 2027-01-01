@@ -12,7 +12,9 @@ import pytest
 from pydantic import AwareDatetime, BaseModel
 from typer.testing import CliRunner
 
+import agenttrial.cli.text
 from agenttrial.cli import app
+from agenttrial.cli.render import print_report
 from agenttrial.cli.report import Report, _outcome, _redacted, is_own_reason, load_report
 from agenttrial.verdict.models import Label
 
@@ -209,3 +211,20 @@ def test_every_reason_that_we_write_is_recognised_as_ours():
 )
 def test_a_near_miss_is_not_ours(reason: str):
     assert not is_own_reason(reason)
+
+
+def test_a_whole_report_looks_up_the_keys_once(project: Path, monkeypatch: pytest.MonkeyPatch):
+    run()
+    [run_dir] = (project / ".agenttrial" / "runs").iterdir()
+    lookups: list[None] = []
+    real = agenttrial.cli.text._secrets
+
+    def counted() -> list[str]:
+        lookups.append(None)
+        return real()
+
+    monkeypatch.setattr(agenttrial.cli.text, "_secrets", counted)
+    report = load_report(str(run_dir))
+    assert len(lookups) == 1
+    print_report(report, details=True)
+    assert len(lookups) == 2
