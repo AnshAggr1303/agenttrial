@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin
 
@@ -142,14 +143,40 @@ def _cost(results: RunResults) -> Cost:
     return Cost(total_usd=results.total_cost_usd, simulated=simulated)
 
 
+# Every `exit_reason` we write. `is_own_reason` knows them by the same words.
+_INTERRUPTED = "interrupted"
+_NOTHING_SET = "no label is set to fail"
+
+
+def _found(labels: Sequence[str]) -> str:
+    return f"{' and '.join(labels)} found"
+
+
+def _none_found(labels: Sequence[str]) -> str:
+    return f"no {' or '.join(labels)} found"
+
+
 def _outcome(counts: dict[Label, int], fail_on: list[Label]) -> tuple[Literal[0, 1], str]:
     wanted = list(dict.fromkeys(fail_on))
     found = [label for label in wanted if counts[label]]
     if found:
-        return 1, f"{' and '.join(found)} found"
+        return 1, _found(found)
     if not wanted:
-        return 0, "no label is set to fail"
-    return 0, f"no {' or '.join(wanted)} found"
+        return 0, _NOTHING_SET
+    return 0, _none_found(wanted)
+
+
+def is_own_reason(text: str) -> bool:
+    """Whether all of an `exit_reason` is ours, so that a key which is one of its words stays.
+
+    Asked of the text, as `agenttrial report` reads it from a file that anyone can edit.
+    """
+    if text in (_INTERRUPTED, _NOTHING_SET):
+        return True
+    labels = [word for word in text.split(" ") if word in get_args(Label)]
+    once_each = 0 < len(labels) == len(set(labels))
+    # Rebuilt from its labels: anything else in it, however small, makes it differ.
+    return once_each and text in (_found(labels), _none_found(labels))
 
 
 def build_report(
@@ -199,7 +226,7 @@ def build_report(
         cost=_cost(results),
         judge=judge,
         exit_code=130 if interrupted else code,
-        exit_reason="interrupted" if interrupted else reason,
+        exit_reason=_INTERRUPTED if interrupted else reason,
     )
     return _redacted(report)
 
@@ -214,13 +241,15 @@ def _redacted(value: Any) -> Any:
 
     `redact` on every text that isn't ours, also in fields that are added later.
     Ours, and kept as they are: field names, the keys of a mapping (labels, names of
-    checks) and the values of `Literal` fields. A key may be one of those words.
+    checks), the values of `Literal` fields and an `exit_reason` that is all our words.
+    A key may be one of those words.
     """
     if isinstance(value, BaseModel):
         update = {
             name: _redacted(getattr(value, name))
             for name, field in type(value).model_fields.items()
             if not _fixed(field.annotation)
+            and not (name == "exit_reason" and is_own_reason(getattr(value, name)))
         }
         return value.model_copy(update=update)
     if isinstance(value, str):

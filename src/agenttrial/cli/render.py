@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from agenttrial.cli.report import Report, TestReport
+from agenttrial.cli.report import Report, TestReport, is_own_reason
 from agenttrial.cli.text import clean
 
 _STYLES = {
@@ -125,5 +125,8 @@ def _footer(report: Report) -> list[str]:
     if report.judge is None:
         lines.append("judge rubrics were not checked: no judge is configured (--judge)")
     lines.append(f"saved to {clean(report.run_dir, None)}")
-    lines.append(f"exit {report.exit_code}: {clean(report.exit_reason, 200)}")
+    reason = report.exit_reason
+    if not is_own_reason(reason):  # `clean` would redact our words too
+        reason = clean(reason, 200)
+    lines.append(f"exit {report.exit_code}: {reason}")
     return lines

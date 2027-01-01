@@ -13,7 +13,9 @@ The report holds no conversation text: no inputs, replies, tool arguments, tool 
 error messages. It does hold test ids, tool names, version strings and your settings.
 Values of environment variables that look like keys (a name with `API_KEY` or `APIKEY`, or
 ending in `_KEY`, `_TOKEN`, `_SECRET` or `PASSWORD`; at least 6 characters) are replaced by
-`[redacted]`. Other secrets are not recognised.
+`[redacted]`. Other secrets are not recognised. AgentTrial's own words, such as verdict labels,
+stay readable even if such a variable has one as its value. That includes `exit_reason`, but only
+if all of it is a text that AgentTrial writes.
 
 The other files that `agenttrial run` saves (`results.json`, the conversations) do hold the
 conversations. Keys are redacted in them too, also keys that an agent's own code loaded. Scores

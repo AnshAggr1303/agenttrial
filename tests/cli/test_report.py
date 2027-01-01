@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from datetime import UTC, datetime
+from itertools import combinations, permutations
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin
 
@@ -12,7 +13,8 @@ from pydantic import AwareDatetime, BaseModel
 from typer.testing import CliRunner
 
 from agenttrial.cli import app
-from agenttrial.cli.report import Report, _redacted, load_report
+from agenttrial.cli.report import Report, _outcome, _redacted, is_own_reason, load_report
+from agenttrial.verdict.models import Label
 
 AGENTS = """\
 import agenttrial
@@ -163,3 +165,47 @@ def test_our_own_words_stay(monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv(f"ATX_{number}_PASSWORD", word)
     shown = _redacted(report)
     assert shown == report
+
+
+def test_every_reason_that_we_write_is_recognised_as_ours():
+    labels: tuple[Label, ...] = get_args(Label)
+    subsets = [list(s) for size in range(len(labels) + 1) for s in combinations(labels, size)]
+    # Every order of two and three, the whole list backwards, and one named twice.
+    orders = [list(o) for size in (2, 3) for o in permutations(labels, size)]
+    orders += [list(reversed(labels)), ["REGRESSION", "REGRESSION"]]
+    reasons = {"interrupted"}
+    for fail_on in subsets + orders:
+        for found in subsets:
+            counts: dict[Label, int] = {label: 3 if label in found else 0 for label in labels}
+            reasons.add(_outcome(counts, fail_on)[1])
+    assert "no label is set to fail" in reasons
+    assert "REGRESSION and RUN_MORE found" in reasons
+    assert [reason for reason in reasons if not is_own_reason(reason)] == []
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "",
+        "found",
+        "no  found",
+        "REGRESSION",
+        "REGRESSION found ",
+        " REGRESSION found",
+        "REGRESSION found\n",
+        "interrupted\n",
+        "no label is set to fail\n",
+        "REGRESSION found again",
+        "1 REGRESSION found",
+        "REGRESSION found 12",
+        "regression found",
+        "BROKEN found",
+        "REGRESSION and BROKEN found",
+        "REGRESSION or RUN_MORE found",
+        "no REGRESSION and RUN_MORE found",
+        "REGRESSION and REGRESSION found",
+        "REGRESSION\nfound",
+    ],
+)
+def test_a_near_miss_is_not_ours(reason: str):
+    assert not is_own_reason(reason)
