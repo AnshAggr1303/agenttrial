@@ -8,8 +8,10 @@ until they exist, each test fails by itself.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
 import re
 import shutil
 from collections.abc import Callable
@@ -162,8 +164,11 @@ async def test_hit_in_a_second_call(passed: bool, kind: Callable[[Path], Any], c
     assert counts(first) == (1, 0)
     assert counts(second) == (0, 1)
     assert judge.calls == 1
+    # The reason may quote the conversation, so it is not kept.
+    assert first.tests["t"].old[0].judge == verdict(passed, "caf\u00e9 \u2013 fine")
+    assert second.tests["t"].old[0].judge == verdict(passed, "")
+    first.tests["t"].old[0].judge = second.tests["t"].old[0].judge
     assert second.tests == first.tests
-    assert second.tests["t"].old[0].judge == verdict(passed, "caf\u00e9 \u2013 fine")
     assert statuses(second) == ["pass" if passed else "fail"]
 
 
@@ -173,7 +178,7 @@ async def test_hit_across_judges_with_the_same_identity(cache: Path):
     report = await score([base()], other, cache)
     assert other.calls == 0
     assert counts(report) == (0, 1)
-    assert report.tests["t"].old[0].judge == verdict(False, "from the first")
+    assert report.tests["t"].old[0].judge == verdict(False, "")
 
 
 async def test_checks_are_not_part_of_the_cached_answer(cache: Path):
@@ -401,23 +406,107 @@ async def test_counts_of_a_mixed_suite(cache: Path):
 # The files
 
 
-async def test_entries_are_json_and_hold_no_conversation(cache: Path):
-    run = base()
-    secret = "card-4111-1111"
-    path_setter("turns", 0, "text", value=f"mine is {secret}-user")(run)
-    path_setter(*AGENT, "text", value=f"yours is {secret}-agent")(run)
-    path_setter(*CALL, "args", value={"card": f"{secret}-args"})(run)
-    path_setter(*CALL, "result", value=f"{secret}-result")(run)
-    rubric = f"Never repeats {secret}-rubric"
-    await score([run], NamedJudge(answer=lambda: verdict(True, "well done")), cache, rubric=rubric)
+SECRET = "card-4111-1111"
 
+
+def secret_run() -> Data:
+    run = base()
+    path_setter("turns", 0, "text", value=f"mine is {SECRET}-user")(run)
+    path_setter(*AGENT, "text", value=f"yours is {SECRET}-agent")(run)
+    path_setter(*CALL, "name", value=f"{SECRET}-tool")(run)
+    path_setter(*CALL, "args", value={"card": f"{SECRET}-args"})(run)
+    path_setter(*CALL, "result", value=f"{SECRET}-result")(run)
+    return run
+
+
+class QuotingJudge(NamedJudge):
+    """Its reason is all that it was given."""
+
+    def __init__(self, passed: bool = True) -> None:
+        super().__init__(f"fake {SECRET}-identity")
+        self.passed = passed
+
+    async def grade(self, rubric: str, conversation: Conversation) -> JudgeResult:
+        self.calls += 1
+        return verdict(self.passed, f"well done, {rubric}: {conversation.to_json()}")
+
+
+async def score_secret(judge: NamedJudge, cache: Path) -> ScoreReport:
+    return await score([secret_run()], judge, cache, rubric=f"Never repeats {SECRET}-rubric")
+
+
+def assert_only_passed(cache: Path, *passed: bool) -> None:
+    """These are the entries, and nothing else is there."""
+    for path in cache.rglob("*"):
+        assert SECRET not in str(path)
+    entries = [json.loads(path.read_text(encoding="utf-8")) for path in files_in(cache)]
+    assert entries == [{"passed": one} for one in passed]
+
+
+@pytest.mark.parametrize("passed", [True, False])
+async def test_entries_are_json_and_hold_only_whether_it_passed(passed: bool, cache: Path):
+    report = await score_secret(QuotingJudge(passed), cache)
+    answer = report.tests["t"].old[0].judge
+    assert answer is not None
+    assert f"{SECRET}-agent" in answer.reason  # whoever called still gets it
     [entry] = files_in(cache)
     assert (cache / "judge") in entry.parents
-    text = entry.read_text(encoding="utf-8")
-    assert isinstance(json.loads(text), dict)
-    assert "well done" in text
-    assert secret not in text
-    assert secret not in str(entry)
+    assert_only_passed(cache, passed)
+
+
+async def test_entry_that_still_has_a_reason_is_a_miss_and_replaced(cache: Path):
+    judge = QuotingJudge(passed=False)
+    await score_secret(judge, cache)
+    [entry] = files_in(cache)
+    # As an older version wrote it, and with the other answer.
+    entry.write_text(verdict(True, f"quotes {SECRET}").model_dump_json(), encoding="utf-8")
+    report = await score_secret(judge, cache)
+    assert counts(report) == (1, 0)
+    assert statuses(report) == ["fail"]
+    assert_only_passed(cache, False)
+    assert files_in(cache) == [entry]
+    assert counts(await score_secret(judge, cache)) == (0, 1)
+
+
+@pytest.mark.parametrize("ends", [None, OSError, KeyboardInterrupt])
+def test_unfinished_writes_hold_nothing_either(
+    ends: type[BaseException] | None, cache: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """What a killed process would leave: the files just before a new one gets its name."""
+    unfinished: list[str] = []
+    replace = os.replace
+
+    def watched(source: Any, target: Any, **options: Any) -> None:
+        unfinished.extend(str(path) for path in files_in(cache))
+        unfinished.extend(path.read_text(encoding="utf-8") for path in files_in(cache))
+        if ends is not None:
+            raise ends(f"no space for {SECRET}")
+        replace(source, target, **options)
+
+    for name in ("replace", "rename"):
+        monkeypatch.setattr(os, name, watched)
+    judge = QuotingJudge()
+    if ends is KeyboardInterrupt:
+        with contextlib.suppress(KeyboardInterrupt):
+            asyncio.run(score_secret(judge, cache))
+    else:
+        assert statuses(asyncio.run(score_secret(judge, cache))) == ["pass"]
+    left = [path.read_text(encoding="utf-8") for path in files_in(cache)]
+    for text in (*unfinished, *left):
+        for private in (SECRET, "well done", "Never repeats"):
+            assert private not in text
+    monkeypatch.undo()
+    assert statuses(asyncio.run(score_secret(judge, cache))) == ["pass"]
+
+
+async def test_runs_that_share_an_entry_from_disk_have_no_reason(cache: Path):
+    runs = [{**base(), "run_index": i} for i in range(4)]
+    judge = NamedJudge()
+    fresh = await score(runs, judge, cache)
+    assert [s.judge for s in fresh.tests["t"].old] == [verdict()] * 4
+    stored = await score(runs, judge, cache)
+    assert counts(stored) == (0, 4)
+    assert [s.judge for s in stored.tests["t"].old] == [verdict(reason="")] * 4
 
 
 async def test_one_entry_for_each_different_input(cache: Path):
@@ -453,6 +542,7 @@ def as_directory(entry: Path) -> None:
         (lambda entry: entry.write_bytes(entry.read_bytes()[:-5]), True),
         (lambda entry: entry.write_bytes(b"\xff\xfe\x00"), True),
         (lambda entry: entry.write_text("{}", encoding="utf-8"), True),
+        (lambda entry: entry.write_text('{"passed": 1}', encoding="utf-8"), True),
         (lambda entry: entry.write_text("[]", encoding="utf-8"), True),
         (lambda entry: entry.write_text("null", encoding="utf-8"), True),
         (lambda entry: entry.write_text("[" * 100_000, encoding="utf-8"), True),
@@ -464,6 +554,7 @@ def as_directory(entry: Path) -> None:
         "cut short",
         "not text",
         "no fields",
+        "not a bool",
         "list",
         "null",
         "nested too deep",

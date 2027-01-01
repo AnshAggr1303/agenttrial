@@ -114,7 +114,7 @@ def test_flags_override_the_config(cli: Cli):
 
 def test_defaults(cli: Cli):
     settings = settings_of(cli)
-    for name in ("suite", "old", "new", "out_dir"):
+    for name in ("suite", "old", "new", "old_dir", "new_dir", "out_dir"):
         settings.pop(name)
     assert settings == {
         "runs": None,
@@ -184,6 +184,8 @@ def test_timeout_is_used(cli: Cli):
         ("old: [agents.py]", "old"),
         ("judge: 5", "judge"),
         ("out_dir: 5", "out_dir"),
+        ("old_dir: 5", "old_dir"),
+        ("new_dir: [a]", "new_dir"),
     ],
 )
 def test_bad_config_value(line: str, key: str, cli: Cli):

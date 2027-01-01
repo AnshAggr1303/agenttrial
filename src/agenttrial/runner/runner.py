@@ -9,11 +9,11 @@ import asyncio
 import logging
 import math
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ParamSpec, TypeVar
+from typing import Any, NamedTuple, ParamSpec, TypeVar
 
 from agenttrial.adapters.recorder import clean_text
 from agenttrial.adapters.sdk import AgentRun, run_agent
@@ -30,7 +30,18 @@ T = TypeVar("T")
 # How long a cancelled agent may clean up.
 _CLEANUP_S = 5
 
-_Run = tuple[AgentRun[..., Any], list[dict[str, Any]], str, int]
+# Makes one run: (messages, test_id, run_index). The CLI passes one that asks another process.
+MakeRun = Callable[[list[dict[str, Any]], str, int], Awaitable[Conversation]]
+
+
+class Version(NamedTuple):
+    """One side of the comparison: its name and how its runs are made."""
+
+    name: str
+    make: MakeRun
+
+
+_Run = tuple[MakeRun, list[dict[str, Any]], str, int]
 
 # The event loop only holds weak references to tasks. Runs we stopped waiting for
 # are kept here until they end.
@@ -47,7 +58,15 @@ def _number(value: object) -> float:
     return math.nan
 
 
-def _plan(tests: list[TestCase], agents: tuple[AgentRun[..., Any], ...]) -> Iterator[_Run]:
+def check_versions(old: str, new: str) -> tuple[str, str]:
+    """The versions as the Conversations carry them. They must differ."""
+    old, new = clean_text(old), clean_text(new)
+    if old == new:
+        raise ValueError(f"old and new need different versions, both are {old!r}")
+    return old, new
+
+
+def _plan(tests: list[TestCase], versions: tuple[Version, Version]) -> Iterator[_Run]:
     """Every run in start order: old and new take turns, so both see the same conditions."""
     for test in tests:
         if test.messages is None:
@@ -55,11 +74,11 @@ def _plan(tests: list[TestCase], agents: tuple[AgentRun[..., Any], ...]) -> Iter
         else:
             messages = [message.model_dump() for message in test.messages]
         for run_index in range(test.effective_runs):
-            for agent in agents:
-                yield agent, messages, test.id, run_index
+            for version in versions:
+                yield version.make, messages, test.id, run_index
 
 
-class _Threads:
+class Threads:
     """The threads of the sync agents, from a pool of `size`.
 
     A thread can't be stopped. When a run is over and its thread isn't, the whole
@@ -95,7 +114,7 @@ class _Threads:
 class _RunThread(Executor):
     """The executor of one run, to see afterwards whether its thread has ended."""
 
-    def __init__(self, threads: _Threads) -> None:
+    def __init__(self, threads: Threads) -> None:
         self._threads = threads
         self._used: tuple[ThreadPoolExecutor, Future[Any]] | None = None
 
@@ -113,6 +132,31 @@ class _RunThread(Executor):
                 self._threads.retire(pool)
 
 
+async def make_run(
+    agent: AgentRun[..., Any],
+    messages: list[dict[str, Any]],
+    test_id: str,
+    run_index: int,
+    *,
+    timeout_s: float,
+    threads: Threads,
+) -> Conversation:
+    """One run of a loaded agent, with the runner's timeout and threads."""
+    thread = _RunThread(threads)
+    try:
+        return await run_agent(
+            agent,
+            messages,
+            test_id=test_id,
+            run_index=run_index,
+            timeout_s=timeout_s,
+            cleanup_s=_CLEANUP_S,
+            executor=thread,
+        )
+    finally:
+        thread.finish()
+
+
 class _Suite:
     """The runs of one suite, and what has come back from them."""
 
@@ -121,17 +165,15 @@ class _Suite:
         store: RunStore,
         *,
         total: int,
-        run_timeout_s: float,
         max_cost_usd: float | None,
         on_progress: Callable[[int, int], object] | None,
-        threads: _Threads,
+        for_disk: Callable[[Conversation], Conversation] | None,
     ) -> None:
         self.store = store
+        self.for_disk = for_disk
         self.total = total
-        self.run_timeout_s = run_timeout_s
         self.max_cost_usd = max_cost_usd
         self.on_progress = on_progress
-        self.threads = threads
         self.kept: list[Conversation] = []
         # The cost so far, added up as runs end: the budget is checked very often.
         self.spent = 0.0
@@ -156,22 +198,11 @@ class _Suite:
 
     async def run(self, run: _Run) -> None:
         """Make one run and save it. Only ever raises CancelledError."""
-        agent, messages, test_id, run_index = run
-        thread = _RunThread(self.threads)
+        make, messages, test_id, run_index = run
         try:
-            try:
-                conversation = await run_agent(
-                    agent,
-                    messages,
-                    test_id=test_id,
-                    run_index=run_index,
-                    timeout_s=self.run_timeout_s,
-                    cleanup_s=_CLEANUP_S,
-                    executor=thread,
-                )
-            finally:
-                thread.finish()
-            self.store.save_conversation(conversation)
+            conversation = await make(messages, test_id, run_index)
+            saved = conversation if self.for_disk is None else self.for_disk(conversation)
+            self.store.save_conversation(saved)
             self.kept.append(conversation)
             self.spent += conversation.cost_usd or 0
             self._report()
@@ -247,10 +278,54 @@ async def run_suite(
     """
     if not isinstance(old, AgentRun) or not isinstance(new, AgentRun):
         raise TypeError("old and new must be agents made with @agenttrial.agent")
-    # As the Conversations carry them.
-    old_version, new_version = clean_text(old.version), clean_text(new.version)
-    if old_version == new_version:
-        raise ValueError("old and new need different versions")
+    # Threads of our own, so that stuck ones don't fill up asyncio's pool. No pool is
+    # made before a run needs one, so a bad `concurrency` is still refused below.
+    threads = Threads(concurrency)
+
+    def version(agent: AgentRun[..., Any]) -> Version:
+        async def make(
+            messages: list[dict[str, Any]], test_id: str, run_index: int
+        ) -> Conversation:
+            return await make_run(
+                agent, messages, test_id, run_index, timeout_s=run_timeout_s, threads=threads
+            )
+
+        return Version(agent.version, make)
+
+    try:
+        return await run_versions(
+            suite,
+            old=version(old),
+            new=version(new),
+            concurrency=concurrency,
+            run_timeout_s=run_timeout_s,
+            max_cost_usd=max_cost_usd,
+            on_progress=on_progress,
+            runs_dir=runs_dir,
+        )
+    finally:
+        threads.close()  # without waiting: a stuck thread must not block us
+
+
+async def run_versions(
+    suite: TestSuite,
+    *,
+    old: Version,
+    new: Version,
+    concurrency: int = 5,
+    run_timeout_s: float = 120,
+    max_cost_usd: float | None = None,
+    on_progress: Callable[[int, int], object] | None = None,
+    runs_dir: str | Path = ".agenttrial/runs",
+    for_disk: Callable[[Conversation], Conversation] | None = None,
+) -> RunResults:
+    """`run_suite` for runs that are made elsewhere. Not public API.
+
+    `run_timeout_s` is only checked here: whoever makes the runs applies it. With
+    `for_disk`, what it returns is saved for a run; the results keep the run as it is.
+    It must not change the version, test id or run index.
+    """
+    old_version, new_version = check_versions(old.name, new.name)
     if not isinstance(concurrency, int) or isinstance(concurrency, bool) or concurrency < 1:
         raise ValueError("concurrency must be an int of at least 1")
     if not 0 < _number(run_timeout_s) < math.inf:
@@ -273,20 +348,14 @@ async def run_suite(
     # Cancellations the caller already had. They are not ours to undo.
     requests_before = task.cancelling()
 
-    # Threads of our own, so that stuck ones don't fill up asyncio's pool.
-    threads = _Threads(concurrency)
-    try:
-        state = _Suite(
-            store,
-            total=total,
-            run_timeout_s=run_timeout_s,
-            max_cost_usd=max_cost_usd,
-            on_progress=on_progress,
-            threads=threads,
-        )
-        cancelled, unstarted = await state.run_all(_plan(tests, (old, new)), concurrency)
-    finally:
-        threads.close()  # without waiting: a stuck thread must not block us
+    state = _Suite(
+        store,
+        total=total,
+        max_cost_usd=max_cost_usd,
+        on_progress=on_progress,
+        for_disk=for_disk,
+    )
+    cancelled, unstarted = await state.run_all(_plan(tests, (old, new)), concurrency)
 
     if cancelled:
         # We return normally, so the caller's task must not count as cancelled.

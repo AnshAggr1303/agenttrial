@@ -139,13 +139,18 @@ def compared(text: str) -> list[tuple[str, str]]:
     return pairs
 
 
-def test_ci_workflow():
+def paragraphs(name: str) -> list[str]:
+    text = (ROOT / name).read_text(encoding="utf-8")
+    return [" ".join(part.split()) for part in re.split(r"\n\s*\n", text)]
+
+
+def test_ci_workflow_compares_two_checkouts():
     workflows: list[dict[Any, Any]] = [
         data
         for data in map(yaml.safe_load, code_blocks("docs/ci.md", "ya?ml"))
         if isinstance(data, dict) and "jobs" in data
     ]
-    assert workflows
+    two_checkouts = 0
     for workflow in workflows:
         triggers = workflow.get("on", workflow.get(True))  # YAML 1.1 reads `on` as true
         assert triggers == "pull_request" or "pull_request" in list(triggers or [])
@@ -156,35 +161,68 @@ def test_ci_workflow():
         jobs = list(workflow["jobs"].values())
         assert "write" not in str([part.get("permissions") for part in (workflow, *jobs)])
         steps = [step for job in jobs for step in job["steps"]]
-        assert [step.get("uses", "").split("@")[0] for step in steps].count("actions/checkout") == 1
         commands = "\n".join(step.get("run", "") for step in steps)
         assert "git+https://github.com/AnshAggr1303/agenttrial" in commands
         assert "agenttrial run" in commands
-        assert compared(commands), "the command should name --old and --new"
+        # Forks get no secrets, so nothing could run there.
+        for job in jobs:
+            same = "github.event.pull_request.head.repo.full_name == github.repository"
+            assert same in job["if"]
+
+        checkouts = [
+            step.get("with", {})
+            for step in steps
+            if step.get("uses", "").split("@")[0] == "actions/checkout"
+        ]
+        # The agents could read a token that stays in .git/config.
+        assert [given.get("persist-credentials") for given in checkouts] == [False] * len(checkouts)
+        [(old, new)] = compared(commands)
+        if len(checkouts) == 1:
+            continue
+        two_checkouts += 1
+        [base] = [given for given in checkouts if "base" in str(given.get("ref", ""))]
+        [head] = [given for given in checkouts if given is not base]
+        assert "base" not in str(head.get("ref", ""))
+        # Old is the file in the base branch's directory, new the same one in the other.
+        folders = [str(given.get("path", ".")).strip("./") for given in (base, head)]
+        assert folders[0] != folders[1]
+        inside = [f"{folder}/" if folder else "" for folder in folders]
+        files = [file.removeprefix("./") for file in (old, new)]
+        assert files[0].startswith(inside[0]) and files[1].startswith(inside[1])
+        assert files[0].removeprefix(inside[0]) == files[1].removeprefix(inside[1])
+    assert two_checkouts == 1
+
+
+def test_ci_guide_still_shows_two_agents_of_one_project():
+    [_] = [
+        block
+        for block in code_blocks("docs/ci.md", "python")
+        if block.count("@agenttrial.agent(") == 2
+    ]
+    pairs = [pair for block in code_blocks("docs/ci.md") for pair in compared(block)]
+    assert any(old == new for old, new in pairs), "no command compares agents of one file"
 
 
 @pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])
-def test_docs_compare_agents_of_one_file(name: str):
-    for block in code_blocks(name):
-        assert block.count("actions/checkout@") <= 1
-        assert "git worktree" not in block
-        for old, new in compared(block):
-            assert old == new, block
+def test_docs_no_longer_refuse_two_checkouts(name: str):
+    text = " ".join(paragraphs(name))
+    assert not re.search(r"(n't|n\u2019t| not)( yet)? supported", text)
+    assert not re.search(
+        r"(must|have to|need to) be (two agents )?in one file", text, re.IGNORECASE
+    )
+    assert "One file only" not in text
+    assert "agenttrial/issues/24" not in text
 
 
 @pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])
-def test_docs_say_that_two_checkouts_are_not_supported(name: str):
-    text = (ROOT / name).read_text(encoding="utf-8")
-    paragraphs = [" ".join(part.split()) for part in re.split(r"\n\s*\n", text)]
-    link = re.compile(r"https://github\.com/AnshAggr1303/agenttrial/issues/24\b")
-    [said] = [part for part in paragraphs if link.search(part)]
-    assert "two checkouts" in said.lower()
-    assert re.search(r"(n't|n\u2019t| not) supported yet", said)
-
-
-def test_readme_has_no_rules_for_two_files():
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert not re.search(r"two files of one|\*\*two files\*\*|sys\.path", text, re.IGNORECASE)
+def test_docs_say_what_versions_still_share(name: str):
+    parts = paragraphs(name)
+    # Together, so that it can be found: in one paragraph or list.
+    words = ("shared?", "installed packages", "absolute paths?", "dependenc(?:y|ies)")
+    assert any(all(re.search(word, part, re.IGNORECASE) for word in words) for part in parts)
+    # Where a version starts, and why a plain copy doesn't start in its own directory.
+    words = ("copy", r"\.git\b", r"pyproject\.toml", "--old-dir", "--new-dir")
+    assert any(all(re.search(word, part) for word in words) for part in parts)
 
 
 @pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])

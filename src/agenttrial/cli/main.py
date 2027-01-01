@@ -25,6 +25,24 @@ _IDENTICAL = (
     "(shared settings or imports?)"
 )
 
+
+def _fill_standard_descriptors() -> None:
+    """Point the descriptors that were closed at start, as with `2>&-`, at the null device."""
+    # Else the next files and pipes get their numbers, and pass for stdin, stdout or stderr.
+    for descriptor in (0, 1, 2):
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            os.open(os.devnull, os.O_RDWR)  # gets the lowest free number: this one
+            os.set_inheritable(descriptor, True)  # the versions' processes need them too
+    # None would make `print(file=sys.stderr)` write to stdout, among the report.
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", errors="backslashreplace")  # noqa: SIM115
+
+
+# First thing: before anything is opened, and before a usage error is printed.
+_fill_standard_descriptors()
+
 app = typer.Typer(
     add_completion=False,
     # Pretty tracebacks print local variables, and with them API keys.
@@ -39,7 +57,8 @@ def _exit_with(body: Callable[[], int]) -> NoReturn:
     with forgetting_keys():
         try:
             code = body()
-            sys.stdout.flush()  # here, where a closed pipe is still ours to handle
+            if sys.stdout is not None:  # None if it was closed from the start
+                sys.stdout.flush()  # here, where a closed pipe is still ours to handle
         except (CliError, SuiteError) as exc:
             code = _fail(str(exc))
         except KeyboardInterrupt:
@@ -130,6 +149,10 @@ def run(
         typer.Option(help="Label that fails, repeatable. Default: REGRESSION, INSUFFICIENT_DATA."),
     ] = None,
     out_dir: Annotated[str | None, typer.Option(help="Where runs are saved.")] = None,
+    old_dir: Annotated[
+        str | None, typer.Option(help="Where the old version starts. Default: its project.")
+    ] = None,
+    new_dir: Annotated[str | None, typer.Option(help="The same for the new one.")] = None,
     json_to: Json = None,
     details: Details = False,
     quiet: Annotated[bool, typer.Option("--quiet", help="No progress bar.")] = False,
@@ -148,23 +171,19 @@ def run(
         "margin": margin,
         "fail_on": fail_on or None,
         "out_dir": out_dir,
+        "old_dir": old_dir,
+        "new_dir": new_dir,
     }
 
     def body() -> int:
         given = {name: value for name, value in flags.items() if value is not None}
-        stdout = sys.stdout
-        # With `--json -` only the report may be on stdout: an agent's prints go to stderr.
-        quieted = contextlib.redirect_stdout(sys.stderr) if json_to == "-" else None
-        with quieted or contextlib.nullcontext():
-            settings, bases = load_settings(config, given)
-            # Resolved now: an agent may change the current directory.
-            json_file = None if json_to in (None, "-") else Path(json_to).absolute()
+        settings, bases = load_settings(config, given)
+        json_file = None if json_to in (None, "-") else Path(json_to)
 
-            def finish(report: Report) -> None:
-                _show(report, details=details, json_to=json_to, json_file=json_file, stdout=stdout)
+        def finish(report: Report) -> None:
+            _show(report, details=details, json_to=json_to, json_file=json_file, stdout=sys.stdout)
 
-            with prepare(settings, bases) as job:
-                return execute(job, quiet=quiet, finish=finish).exit_code
+        return execute(prepare(settings, bases), quiet=quiet, finish=finish)
 
     _exit_with(body)
 

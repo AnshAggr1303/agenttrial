@@ -93,8 +93,11 @@ These fill gaps in the rules above; they don't change them.
   names inside a tool's `args` or `result` stay in, and so do `agent_version` and tokens.
 - **Cache use:** identical runs judged at the same time make one call; the others are hits.
   Errors are never cached. A damaged or unreadable entry is a miss, and a cache that can't
-  be written is logged by error type only: neither stops scoring. An entry holds the
-  `JudgeResult`, never the conversation or the rubric.
+  be written is logged by error type only: neither stops scoring. An entry holds only
+  `passed`, never the conversation, the rubric or the judge's reason, which may quote them. So
+  after a hit from disk, `reason` is `""`. Runs that share one call keep its reason. An entry
+  of an older version, which still has a reason, counts as a miss and is overwritten.
+  (Changed 2027-01-01, ADR-0003)
 - **`AnthropicJudge`:** a missing package (`ImportError` naming the extra) or key
   (`ValueError` naming `ANTHROPIC_API_KEY`) is reported when it is created. It calls
   `anthropic.AsyncAnthropic(...).messages.create(...)`. The conversation is passed as data

@@ -15,7 +15,8 @@ verdict that catches it. A real-LLM mode is optional.
     `(version, test_id or first message, run_index)` so results never depend on
     concurrency or run order. Reports made-up tokens and cost, labeled as simulated.
   - `AnthropicBrain(model, prompt_file)`: a real tool-use loop with Claude, behind the
-    existing optional extra `agenttrial[anthropic]`, reading `ANTHROPIC_API_KEY` from env.
+    existing optional extra `agenttrial-ai[anthropic]`, reading `ANTHROPIC_API_KEY` from env.
+    (Changed 2027-01-01: the distribution is `agenttrial-ai`.)
 - `prompts/v1.md` (careful: always check the transaction before refunding) and
   `prompts/v2.md` (shorter, loses that rule). Used by AnthropicBrain.
 - `agent.py`: two agents made with `@agenttrial.agent`: `v1` (version "v1") and `v2`

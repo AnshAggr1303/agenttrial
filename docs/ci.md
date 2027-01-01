@@ -1,14 +1,144 @@
 # AgentTrial in CI
 
-This GitHub Actions workflow runs on a pull request and compares two agents of your project:
-`old`, what you have now, and `new`, the change you propose. It assumes `agent.py`,
-`tests.yaml` and `prompts/` at the root of your repository.
+This GitHub Actions workflow runs on a pull request and compares the agent on the base branch
+(old) with the agent in the pull request (new). It assumes `agent.py`, with an agent named
+`bot`, `tests.yaml` and `prompts/` at the root of your repository.
 
-## Both versions in one file
+## The workflow
 
-Old and new must be two agents in one file. They share their code and differ only in what you
-are trying out, here the prompt file. This is `agent.py`, with the prompts in `prompts/v1.md`
-and `prompts/v2.md`:
+Save it as `.github/workflows/agenttrial.yml` and change the paths to yours.
+
+```yaml
+name: AgentTrial
+
+on:
+  pull_request:
+    paths: ["agent.py", "prompts/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Forks get no secrets, so the run could not work there.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: head # the pull request, merged into the base branch
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # Also install what your agent imports, but not your project itself.
+      - run: pip install "agenttrial-ai @ git+https://github.com/AnshAggr1303/agenttrial" anthropic
+      - run: >
+          agenttrial run
+          --old base/agent.py:bot --new head/agent.py:bot
+          --suite head/tests.yaml
+          --judge anthropic:claude-haiku-5-5
+          --max-cost 2
+          --json report.json
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - uses: actions/upload-artifact@v7
+        if: always() # the report matters most when the step failed
+        with:
+          name: agenttrial-report
+          path: report.json
+```
+
+The command runs above the two checkouts, so it finds no `agenttrial.yaml`. To use the one of
+the pull request, add `--config head/agenttrial.yaml`.
+
+The agent must be on the base branch already. The pull request that adds `agent.py` has
+nothing to compare with, and the command exits with 2.
+
+## Give each version its own name
+
+The two agents need different `version=` strings:
+
+```python
+@agenttrial.agent(version="v2")  # the base branch says "v1"
+async def bot(messages): ...
+```
+
+A pull request that changes the agent, also only a prompt, has to change the string. With
+equal versions the command stops with exit code 2 before any run. That is why `paths` above
+lists only the agent's files: a pull request that changes only the tests keeps the version.
+
+## How each version runs
+
+`agenttrial run` loads and runs old and new in two separate processes. Each has its own
+modules, `sys.path`, environment variables and current directory.
+
+A version starts in its project root: the nearest folder above its file with `.git` or
+`pyproject.toml`. Here these are `base/` and `head/`. If both files have the same root, both
+start where you run the command. A copy without `.git` or `pyproject.toml` inside your project
+therefore counts as that project. The directories used are printed when they differ, so check
+that line. `--old-dir` and `--new-dir` (in `agenttrial.yaml`: `old_dir` and `new_dir`)
+override them. They only set where a version starts. If a file has no project root and the two
+files are in different folders, the command stops and asks for them.
+
+What an agent prints goes to stderr, and `input()` gets end of file. If a version's process
+dies, stops responding or needs more than 5 minutes to load, the command exits with 2 and
+gives no verdict.
+[The README](../README.md#what-running-in-two-processes-changes) lists all that differs from
+running in one process.
+
+## What the two versions share
+
+Both versions still share the installed packages, `PYTHONPATH`, files read by absolute path,
+databases, temporary files and network services with their caches. So changed dependencies
+are not compared: if the pull request changes them, both versions get the ones you install.
+
+A relative entry in `PYTHONPATH`, say `src`, starts at each version's own directory, so it can
+name two different folders.
+
+With two project roots, the command refuses a version that would use the other's code. It
+exits with 2 before any run if:
+
+- one version loads a file of the other's checkout;
+- both load the same file that is not installed, not part of Python and not AgentTrial, say
+  from a third copy of your project named in `PYTHONPATH`;
+- a module that the agent loaded is installed and also in a checkout, as `<root>/name` or
+  `<root>/src/name`.
+
+It checks again after the runs, for imports made during a run. Then it gives no verdict.
+
+The last case can happen when your project itself is installed: with a `src/` folder, or an
+agent file in a subfolder, a version may import the installed copy, not its checkout. So don't
+run `pip install .` or `pip install -e .` in the workflow. Install only the dependencies.
+Modules next to the agent file always come from its own checkout.
+
+A library of your own that is installed in editable mode (`pip install -e ../shared`) counts as
+not installed, as its files are outside `site-packages`. If both versions load it, the command
+refuses that too. Install it normally instead.
+
+## Make sure the versions are really different
+
+Each version has its own process. A module-level setting, an environment variable or a change
+of directory in one doesn't reach the other. But one file that imports both agents is loaded
+whole in each process. Inside each process the two still share settings: if both set
+`llm.MODEL = ...` or the same environment variable, or each folder has a module of the same
+name, both versions can get the same value.
+
+AgentTrial prints a warning if old and new gave the same replies and called the same tools
+with the same arguments in every run. It only catches this when every run is identical, so
+with a real model, whose replies vary, it can miss it.
+
+## Two agents in one project
+
+You can also keep both versions in your project and compare two agents, say two prompts or
+two models. Then one checkout is enough. This is `agent.py`, with the prompts in
+`prompts/v1.md` and `prompts/v2.md`:
 
 ```python
 from pathlib import Path
@@ -40,81 +170,22 @@ async def new(messages):
     return await reply(messages, "v2.md", MODEL)
 ```
 
-To try another model, give `new` another model instead of another prompt. The two `version=`
-strings must differ, or the command stops with exit code 2 before any run.
+Run it from the one checkout:
 
-A pull request adds the candidate as `new` next to the current `old`: add `prompts/v2.md` and
-point `new` at it. After merging, `new` becomes `old`: the next pull request points `old` at
-`v2.md` with `version="v2"`, and adds a `v3` as `new`.
-
-This only catches differences between the two objects. A change in code they share, such as
-`reply` above, affects both versions alike and is not seen.
-
-If your versions are in two files or folders, write one file that imports both, say
-`from bots.v1.agent import old` and `from bots.v2.agent import new`, and name that file for
-`--old` and `--new`. Let each version import its own modules by full or relative name
-(`from .prompts import ...`).
-
-## Make sure the versions are really different
-
-Agents in one file share the process, also when they are imported from two folders. If both
-set something in a shared module (`llm.MODEL = ...`) or the same environment variable, or
-each folder has a module of the same name, both versions get the same value: the one set
-last, or the one loaded first. So pass settings with each call, as `reply` above takes
-`prompt` and `model`, and don't keep them in module-level variables.
-
-AgentTrial prints a warning if old and new gave the same replies and called the same tools
-with the same arguments in every run. It only catches this when every run is identical, so
-with a real model, whose replies vary, it can miss it.
-
-## The workflow
-
-Save it as `.github/workflows/agenttrial.yml` and change the paths to yours.
-
-```yaml
-name: AgentTrial
-
-on:
-  pull_request:
-    paths: ["agent.py", "prompts/**", "tests.yaml", ".github/workflows/agenttrial.yml"]
-
-permissions:
-  contents: read
-
-jobs:
-  trial:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # Forks get no secrets, so the run could not work there.
-    if: github.event.pull_request.head.repo.full_name == github.repository
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      # Also install what your agent imports.
-      - run: pip install "agenttrial-ai @ git+https://github.com/AnshAggr1303/agenttrial" anthropic
-      - run: >
-          agenttrial run
-          --old agent.py:old --new agent.py:new
-          --judge anthropic:claude-haiku-5-5
-          --max-cost 2
-          --json report.json
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      - uses: actions/upload-artifact@v7
-        if: always() # the report matters most when the step failed
-        with:
-          name: agenttrial-report
-          path: report.json
+```bash
+agenttrial run --old agent.py:old --new agent.py:new
 ```
 
-Comparing two checkouts, say the base branch against the pull request, isn't supported yet:
-the command stops with exit code 2. Python keeps one module per name, so the two checkouts
-could silently share code. Follow
-[issue #24](https://github.com/AnshAggr1303/agenttrial/issues/24).
+In the workflow above, keep only the second checkout without its `path:`, use this command,
+and drop `head/` from the other paths. You can then add `tests.yaml` to `paths`.
+
+To try another model, give `new` another model instead of another prompt. A pull request adds
+the candidate as `new` next to the current `old`: add `prompts/v2.md` and point `new` at it.
+After merging, `new` becomes `old`: the next pull request points `old` at `v2.md` with
+`version="v2"`, and adds a `v3` as `new`.
+
+This only catches differences between the two objects. A change in code they share, such as
+`reply` above, affects both versions alike and is not seen. The two checkouts above catch it.
 
 ## Exit codes
 
@@ -122,7 +193,7 @@ could silently share code. Follow
 | --- | --- |
 | `0` | No label in `--fail-on` was found |
 | `1` | A label in `--fail-on` was found |
-| `2` | Usage, config, suite or agent-loading error, or AgentTrial itself failed |
+| `2` | Usage, config, suite or agent-loading error, a version's process died, two checkouts would share a project file, or AgentTrial itself failed |
 | `130` | Interrupted |
 
 `--fail-on` is repeatable and replaces the default, which is `REGRESSION` and
@@ -149,7 +220,7 @@ run of a test that has a `judge` rubric.
 
 `--max-cost` (US dollars) stops starting new runs once the reported cost is above it. It only
 works if your agent reports its cost with `agenttrial.record_usage(cost_usd=...)`. The
-`agent.py` above doesn't, so the flag in the workflow has no effect until you add that call.
+agents in this guide don't, so the flag in the workflow has no effect until you add that call.
 The judge calls are not counted, and runs already going still finish. Set a spending limit at
 your model provider too.
 

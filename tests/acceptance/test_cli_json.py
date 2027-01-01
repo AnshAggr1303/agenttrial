@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +54,8 @@ SETTINGS = [
     "suite",
     "old",
     "new",
+    "old_dir",
+    "new_dir",
     "runs",
     "concurrency",
     "max_cost_usd",
@@ -261,23 +263,25 @@ def test_missing_report(cli: Cli):
     cli.refused("report")
 
 
-@pytest.mark.parametrize(
-    "damage",
-    [
-        lambda text: "",
-        lambda text: text[: len(text) // 2],
-        lambda text: "[]",
-        lambda text: "\ud83d".encode("utf-16", "surrogatepass").decode("latin-1"),
-        lambda text: json.dumps({**json.loads(text), "schema_version": 2}),
-        lambda text: json.dumps({**json.loads(text), "tests": [{}]}),
-        lambda text: json.dumps({k: v for k, v in json.loads(text).items() if k != "exit_code"}),
-    ],
-    ids=["empty", "cut", "a list", "not text", "unknown version", "bad test", "missing key"],
-)
-def test_damaged_report(damage: Any, cli: Cli):
+DAMAGE: dict[str, Callable[[str], str]] = {
+    "empty": lambda text: "",
+    "cut": lambda text: text[: len(text) // 2],
+    "a list": lambda text: "[]",
+    "not text": lambda text: "\ud83d".encode("utf-16", "surrogatepass").decode("latin-1"),
+    "unknown version": lambda text: json.dumps({**json.loads(text), "schema_version": 2}),
+    "bad test": lambda text: json.dumps({**json.loads(text), "tests": [{}]}),
+    "missing key": lambda text: json.dumps(
+        {k: v for k, v in json.loads(text).items() if k != "exit_code"}
+    ),
+}
+
+
+def test_damaged_report(cli: Cli):
     folder = saved_dir(cli.run().out)
     file = cli.cwd / folder / "report.json"
-    file.write_text(damage(file.read_text(encoding="utf-8")), encoding="latin-1")
-    done = cli("report", folder, code=2)
-    assert done.out.strip() == ""
-    assert "report" in done.err
+    text = file.read_text(encoding="utf-8")
+    for name, damage in DAMAGE.items():
+        file.write_text(damage(text), encoding="latin-1")
+        done = cli("report", folder, code=2)
+        assert done.out.strip() == "", name
+        assert "report" in done.err, name

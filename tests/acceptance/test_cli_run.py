@@ -1,8 +1,8 @@
 """Acceptance tests for spec 008: `agenttrial run`, its table, footer and exit codes.
 
-The other test_cli_*.py files import `Cli` and `isolated` from here. Everything runs in this
-process with Typer's CliRunner, on small agents written to a temporary directory. The CLI is
-imported inside `Cli`, so that each test fails by itself while there is none.
+The other test files of the CLI import `Cli` and `isolated` from here. The command runs in this
+process with Typer's CliRunner, and starts its two processes for small agents that are written
+to a temporary directory. What agents print is not in `Result`: it goes to the real stderr.
 """
 
 from __future__ import annotations
@@ -216,6 +216,7 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Cli]:
     monkeypatch.setitem(sys.modules, "anthropic", None)  # makes the import fail
     # A rewritten file could otherwise be mistaken for its cached version.
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")  # in the processes of the agents
     cwd = tmp_path / "work"
     cwd.mkdir()
     monkeypatch.chdir(cwd)
@@ -499,12 +500,20 @@ def test_control_characters_cannot_break_a_row(details: list[str], cli: Cli):
     assert not [line for line in done.out.splitlines() if line.strip().startswith("end")]
 
 
-@pytest.mark.parametrize("name", ["[red]pay[/red]", "[/]", "[link=http://x]a", ":smile:", "{x}%s"])
-def test_markup_is_shown_as_it_is(name: str, cli: Cli):
-    cli.write("agents.py", agent_source(f"use({name!r})\nreturn 'good'", BAD))
+def test_markup_is_shown_as_it_is(cli: Cli):
+    # Each test of the suite uses the tool that it is about.
+    names = ["[red]pay[/red]", "[/]", "[link=http://x]a", ":smile:", "{x}%s"]
+    tests = "".join(
+        f"  - {{id: test{number}, input: '{number}', expect: {{reply_contains: [good]}}}}\n"
+        for number in range(len(names))
+    )
+    cli.write("tests.yaml", f"suite: small\ndefaults: {{runs: 6}}\ntests:\n{tests}")
+    old = f"use({names}[int(messages[-1]['text'])])\nreturn 'good'"
+    cli.write("agents.py", agent_source(old, BAD))
     done = cli.run("--details", code=1)
-    assert f"skipped {name}" in row(done.out, "hard")
-    assert f"skipped {name} (100% -> 0% of runs)" in done.out
+    for number, name in enumerate(names):
+        assert f"skipped {name}" in row(done.out, f"test{number}")
+        assert f"skipped {name} (100% -> 0% of runs)" in done.out
 
 
 def test_error_messages_are_escaped_too(cli: Cli):
@@ -530,34 +539,38 @@ def test_long_values_are_cut(cli: Cli):
     assert len(line) < 500
 
 
-@pytest.mark.parametrize(
-    ("key", "parts"),
-    [
-        ("sk-ant-SECRET-1234567890", ["SECRET"]),
-        ("sk-ant-SECRET-1234567890\n", ["SECRET"]),  # the agent may well strip it
-        ("sk-ant-SECRET-12345\n67890-HIDDEN-abc", ["SECRET", "HIDDEN"]),
-        ("sk-ant-SECRET-" + "x1" * 500, ["SECRET"]),
-    ],
-    ids=["plain", "stray newline", "inner newline", "long enough to be cut"],
-)
-@pytest.mark.parametrize("where", ["import error", "tool name"])
-def test_api_keys_are_never_shown(
-    where: str, key: str, parts: list[str], cli: Cli, monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.setenv("SOME_SERVICE_API_KEY", key)
+KEYS = {
+    "PLAIN": "sk-ant-SECRET-1234567890",
+    "STRAY_NEWLINE": "sk-ant-HIDDEN-1234567890\n",  # the agent may well strip it
+    "INNER_NEWLINE": "sk-ant-PRIVATE-12345\n67890-CLASSIFIED-abc",
+    "LONG_ENOUGH_TO_BE_CUT": "sk-ant-PERSONAL-" + "x1" * 500,
+}
+SECRETS = ("SECRET", "HIDDEN", "PRIVATE", "CLASSIFIED", "PERSONAL")
+
+
+@pytest.mark.parametrize("name", KEYS)
+def test_api_keys_are_never_shown_in_an_error(name: str, cli: Cli, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv(f"{name}_API_KEY", KEYS[name])
     monkeypatch.setenv("UNSET_API_KEY", "")  # must not replace the empty text everywhere
-    key_of_env = "__import__('os').environ['SOME_SERVICE_API_KEY'].strip()"
-    if where == "import error":
-        cli.write("agents.py", f"raise ValueError('refused: ' + {key_of_env})")
-        shown = [cli.run(code=2)]
-        assert "refused" in squash(shown[0].err)
-    else:
-        cli.write("agents.py", agent_source(f"use('tool-' + {key_of_env})\nreturn 'good'", BAD))
-        shown = [cli.run("--details", code=1), cli.run("--json", "-", code=1)]
-        assert "skipped tool-" in row(shown[0].out, "hard")
-    for done in shown:
-        for part in parts:
-            assert part not in done.out + done.err
+    key = f"__import__('os').environ['{name}_API_KEY'].strip()"
+    cli.write("agents.py", f"raise ValueError('refused: ' + {key})")
+    done = cli.run(code=2)
+    assert "refused" in squash(done.err)
+    assert not [secret for secret in SECRETS if secret in done.err]
+
+
+def test_api_keys_are_never_shown_in_a_report(cli: Cli, monkeypatch: pytest.MonkeyPatch):
+    for name, key in KEYS.items():
+        monkeypatch.setenv(f"{name}_API_KEY", key)
+    monkeypatch.setenv("UNSET_API_KEY", "")
+    names = (
+        f"['tool-' + __import__('os').environ[f'{{name}}_API_KEY'].strip() for name in {[*KEYS]}]"
+    )
+    cli.write("agents.py", agent_source(f"use(*{names})\nreturn 'good'", BAD))
+    done = cli.run("--details", "--json", "report.json", code=1)
+    assert "skipped tool-" in row(done.out, "hard")
+    report = (cli.cwd / "report.json").read_text(encoding="utf-8")
+    assert not [secret for secret in SECRETS if secret in done.out + done.err + report]
 
 
 # End to end

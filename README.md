@@ -38,8 +38,8 @@ agenttrial init      # writes tests.yaml and agenttrial.yaml, never over your fi
 AgentTrial isn't on PyPI yet, so install it from GitHub as above. The package called
 `agenttrial` there is someone else's. You still `import agenttrial` and run `agenttrial`.
 
-Then write `agent.py` with your old and new agent, both in that one file and each with its own
-`version=` (this one is a stand-in):
+Then write `agent.py` with your old and new agent, each with its own `version=` (these are
+stand-ins, both in one file):
 
 ```python
 import agenttrial
@@ -77,24 +77,65 @@ uv run agenttrial run --config examples/payease/agenttrial.yaml
 | --- | --- |
 | `0` | No label in `--fail-on` was found (default: `REGRESSION`, `INSUFFICIENT_DATA`) |
 | `1` | A label in `--fail-on` was found |
-| `2` | Usage, config, suite or agent-loading error |
+| `2` | Usage, config, suite or agent-loading error, a version's process died, or two checkouts would share a project file |
 | `130` | Interrupted |
 
 Because `INSUFFICIENT_DATA` is in the default, a new version that always crashes fails. So do
 fewer than 5 valid runs per version: with `--runs` below 5 the command always exits 1, unless
 `--fail-on` says otherwise.
 
+## Two checkouts, folders or files
+
+`--old` and `--new` can also name two files, two folders or two checkouts, say the base branch
+and a pull request:
+
+```bash
+agenttrial run --old base/agent.py:bot --new head/agent.py:bot --suite head/tests.yaml
+```
+
+`agenttrial run` loads and runs each version in a process of its own. Each has its own modules,
+`sys.path`, environment variables and current directory, also when both are in one file.
+
+A version starts in its project root: the nearest folder above its file with `.git` or
+`pyproject.toml`. If both have the same root, both start where you run the command. A copy
+without `.git` or `pyproject.toml` inside your project therefore counts as that project. The
+directories used are printed when they differ. `--old-dir` and `--new-dir` (in
+`agenttrial.yaml`: `old_dir` and `new_dir`) override them. If a file has no project root and
+the two files are in different folders, the command asks for these two.
+
+Both versions still share the installed packages, `PYTHONPATH`, files read by absolute path,
+databases and network services. So changed dependencies are not compared: both versions get
+what is installed. Don't install your project itself when you compare two checkouts: a version
+could import the installed copy. [docs/ci.md](docs/ci.md#what-the-two-versions-share) says when
+the command refuses that, and what else it refuses.
+
 ## Make sure the versions are really different
 
-Agents in one file share the process, also when the file imports them from two folders. If
-both set something in a shared module (`llm.MODEL = ...`) or the same environment variable,
-or each folder has a module of the same name, both versions get the same value: the one set
-last, or the one loaded first. So pass settings with each call, not through module-level
-variables.
+Each version has its own process. A module-level setting, an environment variable or a change
+of directory in one doesn't reach the other. But one file that imports both agents is loaded
+whole in each process. Inside each process the two still share settings: if both set
+`llm.MODEL = ...` or the same environment variable, or each folder has a module of the same
+name, both versions can get the same value. So pass settings with each call, or name the two
+files directly in `--old` and `--new`.
 
 `agenttrial run` prints a warning if old and new gave the same replies and called the same
 tools with the same arguments in every run. It only catches this when every run is
 identical, so with a real model, whose replies vary, it can miss it.
+
+## What running in two processes changes
+
+- What an agent prints goes to stderr, not stdout.
+- `input()` in an agent gets end of file.
+- After Ctrl+C agents get 4 seconds to clean up, and the command normally ends within 5 seconds.
+  It can take longer if very large tool results, high concurrency and dozens of key variables
+  come together. A second Ctrl+C ends it at once.
+- If a version's process dies (a crash, out of memory, `os._exit`, `SystemExit` in a run), or
+  is killed because it stopped responding or needed more than 5 minutes to load, the command
+  exits with 2 and gives no verdict. The runs saved so far stay on disk.
+- A file with both agents is run twice. The two no longer share a cache or a rate limiter.
+- An import finder that is installed in the command's own process isn't seen by the versions.
+
+This is about the command. `run_suite` in Python still runs both agents in your process.
 
 ## Scoring
 
@@ -126,18 +167,14 @@ By default each test runs 20 times per version, and `RUN_MORE` is still common a
 
 What the command line doesn't handle yet:
 
-- **One file only:** old and new must be in one file. Two files, also of one folder, exit
-  with 2, and comparing two checkouts (`old/agent.py`, `new/agent.py`) isn't supported yet
-  ([#24](https://github.com/AnshAggr1303/agenttrial/issues/24)).
-- **Versions in two files or folders** of one project: write one file that imports both, say
-  `from bots.v1.agent import old` and `from bots.v2.agent import new`, and compare those two.
-  Let each import its own modules by full or relative name (`from .prompts import ...`),
-  or both may get the same one.
-- **Ctrl+C with an async agent that blocks the event loop**, e.g. with `time.sleep`: the first
-  one waits until the runs already queued have had their turn. A second one ends the process
-  at once.
-- **A timed-out agent** that ignores cancellation or blocks a thread can keep the process from
-  exiting after a normal run.
+- **Dependencies:** both versions use the same installed packages, so a change in them is not
+  compared.
+- **Shared code it can't see:** data files read by absolute path, code run with `exec`, and
+  shared databases or temporary files are not checked.
+- **Leftover processes:** a subprocess that starts its own session can outlive the command.
+- **Cost:** each version is a new Python process. This adds some start-up time, and memory is
+  used twice.
+- **Windows** is untested. There, killing a version's process would not kill its subprocesses.
 
 What the `@agenttrial.agent` and `@agenttrial.tool` decorators don't handle yet:
 
@@ -151,7 +188,8 @@ What the `@agenttrial.agent` and `@agenttrial.tool` decorators don't handle yet:
 - **Context variables an agent sets** aren't visible to the caller after `.run`.
 - **Sync agents can't be interrupted.** After a cancelled or timed-out run, their thread
   goes on until the function returns, and Python can't exit before that. The same goes
-  for an async agent that ignores being cancelled.
+  for an async agent that ignores being cancelled. (`agenttrial run` kills its version's
+  process after 4 seconds.)
 
 What `run_suite` doesn't handle yet:
 
