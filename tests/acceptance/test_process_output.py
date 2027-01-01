@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from process_helpers import Start, bot, events, starting, suite, write_bots
+from process_helpers import Start, bot, events, mark_root, starting, suite, write_bots
 from test_cli_run import Cli, isolated, row
 
 import agenttrial
@@ -194,6 +194,8 @@ if run == 0:
     shown = ["ps", "-ww", "-o", "args=", "-p", f"{os.getpid()},{os.getppid()}"]
     note("ps", None, args=subprocess.run(shown, capture_output=True, text=True).stdout)
 agenttrial.tool(lambda **args: {"echo": keys, keys: 1}, name=f"tool {keys}")(card=keys)
+if run == 0:
+    open(HERE / "missing.txt")  # the error names the path
 if run == 1:
     raise RuntimeError(f"refused {keys}")
 return f"{run} {keys}"
@@ -202,32 +204,36 @@ return f"{run} {keys}"
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs ps")
 def test_keys_are_in_nothing_that_we_write(cli: Cli, start: Start):
+    folder = f"in {ENV_KEY}"  # so the paths of both checkouts have a key too
     for side, key in FILE_KEYS.items():
         # Set while loading, from a file that only this version has.
-        cli.write(f"{side}.env", key)
-        setup = f"os.environ['ATX_FILE_API_KEY'] = (HERE / '{side}.env').read_text()"
-        write_bots(cli, f"{side}.py", bot(side, LEAKS), setup=setup, side=side)
+        cli.write(f"{folder}/{side}/.env", key)
+        mark_root(cli, f"{folder}/{side}")
+        setup = "os.environ['ATX_FILE_API_KEY'] = (HERE / '.env').read_text()"
+        agent = bot(side, LEAKS, name="bot")
+        version = "{os.environ['ATX_FILE_API_KEY']} {os.environ['ATX_API_KEY']}"
+        told = agent.replace(f"version='version-{side}'", f'version=f"{side} {version}"')
+        assert told != agent
+        write_bots(cli, f"{folder}/{side}/agent.py", told, setup=setup, side=side)
     cli.write("tests.yaml", suite(3, only="a"))
-    done = start(
-        *(
-            "run",
-            "--old",
-            "old.py:old",
-            "--new",
-            "new.py:new",
-            "--details",
-            "--json",
-            "report.json",
-        ),
-        *("--fail-on", "REGRESSION"),
-        env={"ATX_API_KEY": ENV_KEY},
-    ).finish(code=0)
+    # Not in our own arguments: there the user would have put the key.
+    cli.write(
+        "agenttrial.yaml", json.dumps({side: f"{folder}/{side}/agent.py:bot" for side in FILE_KEYS})
+    )
+    args = ("run", "--details", "--json", "report.json", "--fail-on", "REGRESSION")
+    done = start(*args, env={"ATX_API_KEY": ENV_KEY}).finish(code=0)
     files = [file for file in (cli.cwd / ".agenttrial").rglob("*") if file.is_file()]
     names = {file.name for file in files}
     assert {"report.json", "results.json", "0.json", "1.json", "2.json"} <= names
     said = {str(file.relative_to(cli.cwd)): file.read_text(encoding="utf-8") for file in files}
+    told = [text for where, text in said.items() if where.endswith(("0.json", "2.json"))]
+    said |= {"names": "\n".join(map(str, (cli.cwd / ".agenttrial").rglob("*")))}
     said |= {"--json": (cli.cwd / "report.json").read_text(encoding="utf-8")}
     said |= {"stdout": done.out, "stderr": done.err}
+    # Shown again by a command that doesn't know the keys.
+    [run_dir] = (cli.cwd / ".agenttrial" / "runs").iterdir()
+    said |= {"report": cli("report", run_dir, "--details", code=0).out}
+    said |= {"report --json": cli("report", run_dir, "--json", "-", code=0).out}
     processes = events(cli).of("ps").values("args")
     assert len(processes) == 2
     for text in processes:
@@ -235,6 +241,8 @@ def test_keys_are_in_nothing_that_we_write(cli: Cli, start: Start):
     said |= {f"arguments {number}": text for number, text in enumerate(processes)}
     for key in (ENV_KEY, *FILE_KEYS.values(), LATE_KEY):
         assert [where for where, text in said.items() if key in text] == []
-    # The agents did tell them.
-    told = [text for where, text in said.items() if where.endswith("0.json")]
-    assert ["[redacted]" in text for text in told] == [True, True]
+    # The agents did tell them, also in their versions.
+    assert ["[redacted]" in text for text in told] == [True] * 4
+    versions = json.loads(said["--json"])
+    for side in FILE_KEYS:
+        assert versions[f"{side}_version"] == f"{side} [redacted] [redacted]"

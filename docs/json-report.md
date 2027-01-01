@@ -16,9 +16,13 @@ ending in `_KEY`, `_TOKEN`, `_SECRET` or `PASSWORD`; at least 6 characters) are 
 `[redacted]`. Other secrets are not recognised.
 
 The other files that `agenttrial run` saves (`results.json`, the conversations) do hold the
-conversations. Keys are redacted in them too, also keys that an agent's own code loaded. The
-limit: a key that an agent sets and removes again within one run can't be known. What an agent
-itself writes to stderr is not filtered.
+conversations. Keys are redacted in them too, also keys that an agent's own code loaded. Scores
+and verdicts use the real text, so redaction never changes them. What is not covered:
+
+- a key that an agent sets and removes again within one run, or first sets in a later run than
+  the one that shows it;
+- test ids, which come from your suite: they stay readable, also as folder names;
+- what an agent itself writes to stderr.
 
 ## Version
 

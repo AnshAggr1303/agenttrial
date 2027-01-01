@@ -158,8 +158,13 @@ follow child processes. Verdict rules and stored formats don't change.
   - Ctrl+C wins over a late shared import: exit 130. If the shared file is known by then, the
     message is printed and no verdict is given.
   - Any exception while loading, also `KeyboardInterrupt` raised by the file, is exit 2.
-  - Saved conversations are redacted too. A key that an agent sets and removes again within
-    one run can't be known.
+  - Saved conversations are redacted too, with the keys known when they are saved. What that
+    leaves out is listed in [json-report.md](../json-report.md).
+  - Only text that isn't ours is redacted: not field names, labels or other fixed words of a
+    report, or `POSTGRES_PASSWORD=errors` would break the file.
+  - Two version strings that differ only in a key value count as equal: exit 2.
+  - The start directories are printed once loading has ended, well or not, so that a key that
+    `agent.py` loaded is hidden there too.
   - Loading may take 5 minutes per version. After that the command stops both and exits 2, or
     an agent file that never returns would hang a CI job.
   - An import finder installed in the command's own process doesn't reach the children.
