@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 from collections.abc import Iterable, Iterator
@@ -15,6 +16,7 @@ _SECRET_NAME = re.compile(r"API_?KEY|(_KEY|_TOKEN|_SECRET|PASSWORD)$", re.IGNORE
 # A shorter value is no key, and replacing it would garble ordinary words.
 _MIN_SECRET = 6
 _BREAKS = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
+_DIGITS = re.compile(r"[0-9]+")
 # Keys that may be gone from the environment again when we print. Only ever in memory.
 _remembered: set[str] = set()
 
@@ -58,13 +60,36 @@ def forgetting_keys() -> Iterator[None]:
         _remembered.clear()
 
 
+def _secrets() -> list[str]:
+    """The keys to hide, now or remembered."""
+    return [key for key in _keys() | _remembered if len(key) >= _MIN_SECRET]
+
+
+def _forms(key: str) -> set[str]:
+    """The key as it is, and as JSON and Python's repr write it inside a string."""
+    written = (json.dumps(key), json.dumps(key, ensure_ascii=False), repr(key))
+    return {key, *(text[1:-1] for text in written)}
+
+
 def redact(text: str) -> str:
     """Replace the values of environment variables that look like keys."""
-    # The longest first, so that a whole key goes before its pieces.
-    for secret in sorted(_keys() | _remembered, key=len, reverse=True):
-        if len(secret) >= _MIN_SECRET:
-            text = text.replace(secret, "[redacted]")
+    # The longest first, of all keys, so that a whole form goes before its pieces.
+    forms = {form for key in _secrets() for form in _forms(key)}
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "[redacted]")
     return text
+
+
+def _is_key(number: float) -> bool:
+    """Whether the whole of a number is a key that is all digits."""
+    for key in _secrets():
+        if _DIGITS.fullmatch(key):
+            with contextlib.suppress(ValueError):  # more digits than int() takes
+                value = int(key)  # not float(key), which rounds long ones
+                # By the number's digits: or the key 000500 would hide every 500.
+                if value >= 10 ** (_MIN_SECRET - 1) and number == value:
+                    return True
+    return False
 
 
 def clean(text: str, limit: int | None = 100) -> str:
@@ -81,13 +106,15 @@ def clean(text: str, limit: int | None = 100) -> str:
 
 
 def redact_data(data: Any) -> Any:
-    """`redact` on every string of plain data, keys too."""
+    """`redact` on every string of plain data, keys too, and on numbers that are a key."""
     if isinstance(data, str):
         return redact(clean_text(data))
     if isinstance(data, dict):
         return {redact_data(key): redact_data(value) for key, value in data.items()}
     if isinstance(data, list):
         return [redact_data(item) for item in data]
+    if isinstance(data, int | float) and _is_key(data):
+        return "[redacted]"
     return data
 
 

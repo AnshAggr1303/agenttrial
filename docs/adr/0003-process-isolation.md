@@ -96,9 +96,11 @@ inherit that.
   conversation and its modules' real paths, with the key values it knows, also those
   `agent.py` loaded or set. The parent can't know them otherwise. They cross only the private
   pipe between the two processes, never arguments, and the parent keeps them in memory only.
-  It scores, compares and checks for shared files with the real data, and redacts whatever it
-  saves or prints. Error messages and the version string are redacted in the child already.
-  The agent's own stderr passes through unfiltered. The judge sees the real conversation and
+  It scores, compares and checks for shared files with the real data, and redacts what it
+  saves or prints (best effort, see
+  [json-report.md](../json-report.md#keys-in-what-is-saved-and-shown)). Error messages and
+  the version string are redacted in the child already. The agent's own stderr passes through
+  unfiltered. The judge sees the real conversation and
   uses the key of the command's environment, as before.
 
   At first a child redacted everything it sent. Then a key whose value is an ordinary word
@@ -158,8 +160,9 @@ follow child processes. Verdict rules and stored formats don't change.
   - Ctrl+C wins over a late shared import: exit 130. If the shared file is known by then, the
     message is printed and no verdict is given.
   - Any exception while loading, also `KeyboardInterrupt` raised by the file, is exit 2.
-  - Saved conversations are redacted too, with the keys known when they are saved. What that
-    leaves out is listed in [json-report.md](../json-report.md).
+  - Saved conversations are redacted too, with the keys known when they are saved. What
+    redaction covers and leaves out is listed in
+    [json-report.md](../json-report.md#keys-in-what-is-saved-and-shown).
   - Only text that isn't ours is redacted: not field names, labels or other fixed words of a
     report, or `POSTGRES_PASSWORD=errors` would break the file.
   - Two version strings that differ only in a key value count as equal: exit 2.

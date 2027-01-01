@@ -11,20 +11,60 @@ the report is in the run directory.
 
 The report holds no conversation text: no inputs, replies, tool arguments, tool results or
 error messages. It does hold test ids, tool names, version strings and your settings.
-Values of environment variables that look like keys (a name with `API_KEY` or `APIKEY`, or
-ending in `_KEY`, `_TOKEN`, `_SECRET` or `PASSWORD`; at least 6 characters) are replaced by
-`[redacted]`. Other secrets are not recognised. AgentTrial's own words, such as verdict labels,
-stay readable even if such a variable has one as its value. That includes `exit_reason`, but only
-if all of it is a text that AgentTrial writes.
 
 The other files that `agenttrial run` saves (`results.json`, the conversations) do hold the
-conversations. Keys are redacted in them too, also keys that an agent's own code loaded. Scores
-and verdicts use the real text, so redaction never changes them. What is not covered:
+conversations.
 
+## Keys in what is saved and shown
+
+Redaction is best effort. AgentTrial replaces the keys it knows with `[redacted]` in what it
+saves and prints. **Check a run folder and a report before you share them.**
+
+Which variables count:
+
+- the name holds `API_KEY` or `APIKEY`, or ends in `_KEY`, `_TOKEN`, `_SECRET` or `PASSWORD`,
+  in upper or lower case;
+- the value has at least 6 characters, not counting spaces and line breaks around it. If it
+  has some inside, each part of at least 6 characters counts as a key too;
+- the variables of the command and those that an agent's own code loads or sets.
+
+Only these forms of a key are found:
+
+- the exact value;
+- the value as JSON writes it inside a string, as Python's `json.dumps` does it, with and
+  without `ensure_ascii`;
+- the value as Python's `repr` writes it, without the quotes around it;
+- a number that equals a key made only of the digits 0 to 9.
+
+In text, every occurrence of a key is replaced, also inside a longer word or number. A number
+that is a value of its own, say in a tool's arguments, is replaced only if the whole number
+equals the key, never a part of a longer one. It then becomes the text `"[redacted]"`. Numbers
+under 6 digits always stay, or ordinary amounts like 500 would disappear from saved runs.
+Leading zeros don't count: the key `000500` leaves the number 500, and the key `0482913` hides
+the number 482913. AgentTrial's own number fields, such as counts, costs, tokens and
+settings, are never replaced.
+
+Not covered:
+
+- base64, URL encoding and any other encoding or way of writing a key;
+- a key escaped twice, such as JSON inside JSON, if that changes how it looks;
+- a key that `repr` escapes differently inside a longer text, say one with `'` in the `repr`
+  of a text that holds both kinds of quote;
+- a key that is split or cut off, and two keys that overlap in a text, where part of one can
+  stay;
+- numbers under 6 digits;
+- secrets that are in no such variable;
 - a key that an agent sets and removes again within one run, or first sets in a later run than
   the one that shows it;
-- test ids, which come from your suite: they stay readable, also as folder names;
-- what an agent itself writes to stderr.
+- test ids in saved conversations, `results.json` and folder names: they come from your suite
+  and stay readable there;
+- what an agent's process writes to stderr, such as the agent's prints, and files that the
+  agent writes itself.
+
+Scores and verdicts use the real text, and so does the judge. Redaction comes after, so it
+never changes them. AgentTrial's own words, such as field names and verdict labels, stay
+readable even if such a variable has one as its value. That includes `exit_reason`, but only if
+all of it is a text that AgentTrial writes.
 
 ## Version
 
