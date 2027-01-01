@@ -92,10 +92,20 @@ inherit that.
 - **A child dies** (segfault, out of memory, `os._exit`, `SystemExit` in a run, killed as
   hung): this is a runner failure (spec 004, rule 6). Stop both, keep the saved runs, say
   which version and how it ended, exit 2, no verdict. A crash never exits 1.
-- **Keys:** they travel only in the inherited environment, never in arguments or messages.
-  A child redacts its own keys, also those `agent.py` loaded, from everything it sends.
-  The parent can't know them otherwise. The agent's own stderr passes through unfiltered.
-  The judge uses the key of the command's environment, as today.
+- **Keys** (changed 2027-01-01): verdicts never depend on redaction. A child sends the real
+  conversation and its modules' real paths, with the key values it knows, also those
+  `agent.py` loaded or set. The parent can't know them otherwise. They cross only the private
+  pipe between the two processes, never arguments, and the parent keeps them in memory only.
+  It scores, compares and checks for shared files with the real data, and redacts whatever it
+  saves or prints. Error messages and the version string are redacted in the child already.
+  The agent's own stderr passes through unfiltered. The judge sees the real conversation and
+  uses the key of the command's environment, as before.
+
+  At first a child redacted everything it sent. Then a key whose value is an ordinary word
+  (`POSTGRES_PASSWORD=password`) changed tool names, replies and paths before they were scored,
+  and a real regression came out as `NO_CHANGE`.
+- **Judge cache:** an entry is named by a hash of its input and holds only whether the run
+  passed. The judge's reason may quote the conversation or a key, so it is not stored.
 
 ### What doesn't change
 Judge calls, scoring, verdicts, path diff and reports stay in the parent. The public
