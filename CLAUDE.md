@@ -28,6 +28,8 @@ verdict per test: real regression, noise, or run more. Read
 - Workers never edit `tests/acceptance/` and never weaken a test to make it pass.
 - The verifier runs `./scripts/verify.sh`; the judge grades against the tests and spec.
 - Two fix loops at most, then stop and report to the human.
+- State each rule in one place (usually `docs/`). Elsewhere, link to it instead of
+  restating it.
 - Never push to `main`. Don't change `.github/`, `.claude/` or `CLAUDE.md` unless the task asks.
 - After the verifier and judge both PASS: open a PR with `gh pr create` (put the judge's
   verdict in the body), then `gh pr merge --auto --squash`. GitHub merges it once CI is green.

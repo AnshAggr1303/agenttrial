@@ -105,9 +105,9 @@ the two files are in different folders, the command asks for these two.
 
 Both versions still share the installed packages, `PYTHONPATH`, files read by absolute path,
 databases and network services. So changed dependencies are not compared: both versions get
-what is installed. Don't install your project itself when you compare two checkouts. If a
-version imports an installed module that one of the checkouts also has, the command exits with 2.
-[docs/ci.md](docs/ci.md#what-the-two-versions-share) says what else it refuses.
+what is installed. Don't install your project itself when you compare two checkouts: a version
+could import the installed copy. [docs/ci.md](docs/ci.md#what-the-two-versions-share) says when
+the command refuses that, and what else it refuses.
 
 ## Make sure the versions are really different
 
