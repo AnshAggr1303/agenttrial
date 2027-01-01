@@ -28,6 +28,9 @@ verdict per test: real regression, noise, or run more. Read
 - Workers never edit `tests/acceptance/` and never weaken a test to make it pass.
 - The verifier runs `./scripts/verify.sh`; the judge grades against the tests and spec.
 - Two fix loops at most, then stop and report to the human.
+- If a check finds only a wording or display problem, open an issue for it and carry on.
+  Still stop for a wrong verdict or exit code, a key leak, a leftover process, a failing
+  test or a false statement in the user docs.
 - State each rule in one place (usually `docs/`). Elsewhere, link to it instead of
   restating it.
 - Never push to `main`. Don't change `.github/`, `.claude/` or `CLAUDE.md` unless the task asks.
