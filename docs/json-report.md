@@ -12,8 +12,9 @@ the report is in the run directory.
 The report holds no conversation text: no inputs, replies, tool arguments, tool results or
 error messages. It does hold test ids, tool names, version strings and your settings.
 
-The other files that `agenttrial run` saves (`results.json`, the conversations) do hold the
-conversations.
+The conversations are in the run directory too, one file per run. `results.json` there holds
+no conversation text. It lists the runs by test id, with the two versions, the start and end times,
+the total cost and why the command stopped early, if it did.
 
 ## Keys in what is saved and shown
 
