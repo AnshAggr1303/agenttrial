@@ -25,6 +25,24 @@ _IDENTICAL = (
     "(shared settings or imports?)"
 )
 
+
+def _fill_standard_descriptors() -> None:
+    """Point the descriptors that were closed at start, as with `2>&-`, at the null device."""
+    # Else the next files and pipes get their numbers, and pass for stdin, stdout or stderr.
+    for descriptor in (0, 1, 2):
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            os.open(os.devnull, os.O_RDWR)  # gets the lowest free number: this one
+            os.set_inheritable(descriptor, True)  # the versions' processes need them too
+    # None would make `print(file=sys.stderr)` write to stdout, among the report.
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", errors="backslashreplace")  # noqa: SIM115
+
+
+# First thing: before anything is opened, and before a usage error is printed.
+_fill_standard_descriptors()
+
 app = typer.Typer(
     add_completion=False,
     # Pretty tracebacks print local variables, and with them API keys.
