@@ -78,7 +78,7 @@ reaches **only the parent**. Children don't ignore SIGINT, because their subproc
 inherit that.
 - **First press:** the parent stops starting runs, blocks the judge and sends `cancel`.
   Finished runs are already saved. Agents get 4 seconds to clean up, then the parent kills
-  each child's process group, so that the command ends within 5 seconds.
+  each child's process group, so that the command normally ends within 5 seconds.
 - **Second press:** the parent kills both groups and exits.
 - **Normal end:** `bye`, so that exit hooks (say a trace upload) run; kill after 4 seconds.
 - **Crashed or hung child:** the parent kills its group, which holds its subprocesses.

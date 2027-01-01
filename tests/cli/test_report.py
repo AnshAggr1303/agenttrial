@@ -145,7 +145,8 @@ def filled(annotation: Any) -> Any:
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         fields = annotation.model_fields.items()
         return annotation.model_construct(**{n: filled(f.annotation) for n, f in fields})
-    values = {str: SECRET, int: 1, float: 1.0, bool: True, AwareDatetime: datetime.now(UTC)}
+    values: dict[Any, Any] = {str: SECRET, int: 1, float: 1.0, bool: True}
+    values[AwareDatetime] = datetime.now(UTC)
     return values[annotation]
 
 

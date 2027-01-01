@@ -126,8 +126,9 @@ identical, so with a real model, whose replies vary, it can miss it.
 
 - What an agent prints goes to stderr, not stdout.
 - `input()` in an agent gets end of file.
-- After Ctrl+C agents get 4 seconds to clean up, and the command ends within 5 seconds. A
-  second Ctrl+C ends it at once.
+- After Ctrl+C agents get 4 seconds to clean up, and the command normally ends within 5 seconds.
+  It can take longer if very large tool results, high concurrency and dozens of key variables
+  come together. A second Ctrl+C ends it at once.
 - If a version's process dies (a crash, out of memory, `os._exit`, `SystemExit` in a run), or
   is killed because it stopped responding or needed more than 5 minutes to load, the command
   exits with 2 and gives no verdict. The runs saved so far stay on disk.
