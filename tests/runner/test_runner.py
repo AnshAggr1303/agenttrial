@@ -212,3 +212,29 @@ async def test_runs_made_elsewhere_are_scheduled_like_the_others(tmp_path: Path)
     )
     assert asked == [("one", 0), ("two", 0), ("one", 1)]
     assert results.stopped_reason == "budget"
+
+
+async def test_what_is_saved_is_not_what_is_returned(tmp_path: Path):
+    """The command saves a redacted copy, and scores the run as it was."""
+
+    async def make(messages: Messages, test_id: str, run_index: int) -> Any:
+        said = await old.run(messages, test_id=test_id, run_index=run_index)
+        return said.model_copy(update={"agent_version": "a"})
+
+    async def other(messages: Messages, test_id: str, run_index: int) -> Any:
+        said = await make(messages, test_id, run_index)
+        return said.model_copy(update={"agent_version": "b"})
+
+    def hidden(said: Any) -> Any:
+        return said.model_copy(update={"id": "hidden"})
+
+    results = await run_versions(
+        suite(),
+        old=Version("a", make),
+        new=Version("b", other),
+        runs_dir=tmp_path,
+        for_disk=hidden,
+    )
+    saved = load_results(tmp_path / results.run_id)
+    assert saved.tests["t"].old[0].id == "hidden"
+    assert results.tests["t"].old[0].id != "hidden"

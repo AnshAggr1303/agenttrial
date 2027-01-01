@@ -1,8 +1,10 @@
 """The process of one version: it loads one agent and makes the runs it is given.
 
 Started as `python -P -m agenttrial.cli.worker` in a session of its own (ADR-0003).
-Everything it sends is redacted here, because only this process knows keys that the
-agent loaded or set.
+It sends the real conversations and module paths, so that redaction changes no verdict.
+With them go the keys it knows, also those that the agent loaded or set: only this
+process knows them, and the command hides them in whatever it saves or prints. Error
+messages and the version are redacted here already.
 """
 
 from __future__ import annotations
@@ -20,8 +22,7 @@ from agenttrial.adapters.recorder import clean_text
 from agenttrial.adapters.sdk import AgentRun
 from agenttrial.cli import protocol
 from agenttrial.cli.agents import Reference, load_agent
-from agenttrial.cli.text import CliError, redact, redact_data, remember_keys
-from agenttrial.format import Conversation
+from agenttrial.cli.text import CliError, known_keys, redact, remember_keys
 from agenttrial.runner.runner import Threads, make_run
 
 _BEAT_S = 1
@@ -82,19 +83,8 @@ def _modules(before: set[str]) -> list[tuple[str, str, bool]]:
             continue
         if isinstance(file, str):
             added = name.partition(".")[0] not in before
-            found.append((name, redact(os.path.realpath(file)), added))
+            found.append((name, os.path.realpath(file), added))
     return found
-
-
-def _redacted(conversation: Conversation) -> str:
-    """As JSON, without keys in anything that the agent wrote."""
-    remember_keys()
-    data = conversation.model_dump()
-    for turn in data["turns"]:
-        turn["text"] = redact(turn["text"])
-        turn["tool_calls"] = redact_data(turn["tool_calls"])
-    data["outcome"]["error"] = redact_data(data["outcome"]["error"])
-    return Conversation.model_validate(data).to_json()
 
 
 def _describe(exc: BaseException) -> str:
@@ -134,13 +124,20 @@ async def _serve(channel: _Channel, agent: AgentRun, job: dict[str, Any], before
                 timeout_s=job["run_timeout_s"],
                 threads=threads,
             )
-            result = _redacted(conversation)
-            channel.send({"type": "result", "id": order["id"], "conversation": result})
+            channel.send(
+                {
+                    "type": "result",
+                    "id": order["id"],
+                    "conversation": conversation.to_json(),
+                    "keys": known_keys(),
+                }
+            )
         except asyncio.CancelledError:
             raise
         except BaseException as exc:  # ours, not the agent's: also SystemExit in a run
-            remember_keys()
-            channel.send({"type": "error", "error": redact(f"in a run: {_describe(exc)}")})
+            keys = known_keys()
+            error = redact(f"in a run: {_describe(exc)}")
+            channel.send({"type": "error", "error": error, "keys": keys})
 
     while (message := await messages.get())["type"] != "bye":
         if message["type"] == "run":
@@ -153,14 +150,13 @@ async def _serve(channel: _Channel, agent: AgentRun, job: dict[str, Any], before
     if running:
         await asyncio.wait(running)
     threads.close()
-    remember_keys()
-    channel.send({"type": "done", "modules": _modules(before)})
+    channel.send({"type": "done", "modules": _modules(before), "keys": known_keys()})
     beat.cancel()
 
 
 def _fail(channel: _Channel, error: str) -> NoReturn:
-    remember_keys()
-    channel.send({"type": "error", "error": redact(error)})
+    keys = known_keys()
+    channel.send({"type": "error", "error": redact(error), "keys": keys})
     with contextlib.suppress(Exception):
         sys.stdout.flush()
     os._exit(1)  # no exit hooks, and no waiting for the agent's threads
@@ -175,7 +171,10 @@ def main() -> None:
         # Outside any event loop: an agent file may run one of its own.
         agent = load_agent(Reference(*job["reference"]))
         version = redact(clean_text(agent.version))
-        channel.send({"type": "ready", "version": version, "modules": _modules(before)})
+        modules = _modules(before)
+        channel.send(
+            {"type": "ready", "version": version, "modules": modules, "keys": known_keys()}
+        )
     except CliError as exc:
         _fail(channel, str(exc))
     except BaseException as exc:

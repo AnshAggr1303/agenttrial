@@ -3,13 +3,16 @@
 import os
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, Literal, get_args, get_origin
 
 import pytest
+from pydantic import AwareDatetime, BaseModel
 from typer.testing import CliRunner
 
 from agenttrial.cli import app
-from agenttrial.cli.report import load_report
+from agenttrial.cli.report import Report, _redacted, load_report
 
 AGENTS = """\
 import agenttrial
@@ -119,3 +122,44 @@ def test_closed_stdout_is_exit_2_without_a_message(args: tuple[str, ...], projec
     finally:
         os.close(write)
     assert (done.returncode, done.stderr) == (2, b"")
+
+
+SECRET = "value-123456"
+
+
+def filled(annotation: Any) -> Any:
+    """A value of this type, with the secret in every text that isn't one of our words."""
+    kind, args = get_origin(annotation), get_args(annotation)
+    if kind is Literal:
+        return args[0]
+    if kind is list:
+        return [filled(args[0])]
+    if kind is dict:
+        return {"ours": filled(args[1])}
+    if args:  # `X | None`, or with constraints
+        return filled(args[0])
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        fields = annotation.model_fields.items()
+        return annotation.model_construct(**{n: filled(f.annotation) for n, f in fields})
+    values = {str: SECRET, int: 1, float: 1.0, bool: True, AwareDatetime: datetime.now(UTC)}
+    return values[annotation]
+
+
+def test_every_text_field_of_the_report_is_redacted(monkeypatch: pytest.MonkeyPatch):
+    """Also a field that is added later: this fills the report from its types."""
+    monkeypatch.setenv("SOME_API_KEY", SECRET)
+    report = filled(Report)
+    assert SECRET in report.model_dump_json()
+    shown = _redacted(report).model_dump_json()
+    assert SECRET not in shown
+    assert shown == report.model_dump_json().replace(SECRET, "[redacted]")
+
+
+def test_our_own_words_stay(monkeypatch: pytest.MonkeyPatch):
+    report = filled(Report)
+    report.stopped_reason = "budget"
+    report.counts = {"REGRESSION": 1}
+    for number, word in enumerate(("budget", "REGRESSION", "run_id", "INSUFFICIENT_DATA")):
+        monkeypatch.setenv(f"ATX_{number}_PASSWORD", word)
+    shown = _redacted(report)
+    assert shown == report

@@ -21,7 +21,7 @@ from typing import Any, Self
 
 from agenttrial.cli import protocol
 from agenttrial.cli.agents import Reference
-from agenttrial.cli.text import CliError
+from agenttrial.cli.text import CliError, learn_keys, redact
 from agenttrial.format import Conversation
 from agenttrial.runner.runner import Version
 
@@ -226,9 +226,12 @@ class Versions:
                 conversation = Conversation.from_json(await answer)
             finally:
                 del process.runs[number]
-            return conversation.model_copy(update={"agent_version": process.version})
+            return conversation.model_copy(update={"agent_version": name})
 
-        return Version(process.version, make)
+        # Once both are loaded, also without the keys that only the other one knows:
+        # the name is saved, as a folder too.
+        name = redact(process.version)
+        return Version(name, make)
 
     def cancel(self) -> None:
         """Ctrl+C: the processes cancel their runs, and have a moment to clean up."""
@@ -292,6 +295,8 @@ class Versions:
                     process.kill()
 
     def _message(self, process: _Process, message: dict[str, Any]) -> None:
+        # First, and out of the message: whatever follows may save or print.
+        learn_keys(message.pop("keys", ()))
         kind = message["type"]
         if kind == "ready":
             process.version, process.modules = message["version"], message["modules"]

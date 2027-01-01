@@ -7,13 +7,14 @@ import os
 import tempfile
 from collections import Counter
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, get_args, get_origin
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 import agenttrial
+from agenttrial.adapters.recorder import clean_text
 from agenttrial.cli.config import Settings
-from agenttrial.cli.text import CliError, redact_data
+from agenttrial.cli.text import CliError, redact
 from agenttrial.diff import PathDiff
 from agenttrial.evals import RunScore, ScoreReport
 from agenttrial.format import Conversation
@@ -203,9 +204,32 @@ def build_report(
     return _redacted(report)
 
 
-def _redacted(report: Report) -> Report:
-    """Without API keys, so that the files are as safe as the terminal."""
-    return Report.model_validate(redact_data(report.model_dump()))
+def _fixed(annotation: Any) -> bool:
+    """Whether a field holds words of our own, like a label."""
+    return get_origin(annotation) is Literal or any(map(_fixed, get_args(annotation)))
+
+
+def _redacted(value: Any) -> Any:
+    """Without API keys, so that the files are as safe as the terminal.
+
+    `redact` on every text that isn't ours, also in fields that are added later.
+    Ours, and kept as they are: field names, the keys of a mapping (labels, names of
+    checks) and the values of `Literal` fields. A key may be one of those words.
+    """
+    if isinstance(value, BaseModel):
+        update = {
+            name: _redacted(getattr(value, name))
+            for name, field in type(value).model_fields.items()
+            if not _fixed(field.annotation)
+        }
+        return value.model_copy(update=update)
+    if isinstance(value, str):
+        return redact(clean_text(value))
+    if isinstance(value, list):
+        return [_redacted(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _redacted(item) for key, item in value.items()}
+    return value
 
 
 def to_json(report: Report) -> str:

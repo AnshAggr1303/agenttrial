@@ -13,9 +13,14 @@ from typer.testing import CliRunner
 
 from agenttrial.cli import app
 from agenttrial.cli.agents import load_agent, parse_reference
-from agenttrial.cli.text import CliError, forgetting_keys, redact
-from agenttrial.cli.worker import _redacted
-from agenttrial.format import Conversation
+from agenttrial.cli.text import (
+    CliError,
+    forgetting_keys,
+    known_keys,
+    learn_keys,
+    redact,
+    redact_conversation,
+)
 
 AGENT = """\
 import agenttrial
@@ -96,12 +101,18 @@ def test_import_finder_of_the_command_does_not_reach_the_process(
 def test_key_set_during_a_run_is_hidden_even_after_it_is_gone(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("ATX_API_KEY", raising=False)
     agent = load(write("agent.py"))
+    # The process of the version knows the key, and only for as long as it is set.
     with forgetting_keys():
         monkeypatch.setenv("ATX_API_KEY", "value-123456")
         said = asyncio.run(agent.run([{"role": "user", "text": "got value-123456"}]))
         said.turns[-1].text = "got value-123456"
-        sent = Conversation.from_json(_redacted(said))
+        keys = known_keys()
         monkeypatch.delenv("ATX_API_KEY")
         assert "ATX_API_KEY" not in os.environ
-        assert sent.turns[-1].text == "got [redacted]"
+    # The command, which never had it in its environment.
+    with forgetting_keys():
+        learn_keys(keys)
+        assert redact_conversation(said).turns[-1].text == "got [redacted]"
+        assert said.turns[-1].text == "got value-123456"  # what is scored stays
         assert redact("got value-123456") == "got [redacted]"
+    assert redact("got value-123456") == "got value-123456"

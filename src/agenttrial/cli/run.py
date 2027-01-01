@@ -21,7 +21,7 @@ from agenttrial.cli.agents import Reference, parse_reference
 from agenttrial.cli.checkouts import Layout, layout, shared_files
 from agenttrial.cli.config import Settings
 from agenttrial.cli.report import Report, build_report, save_report
-from agenttrial.cli.text import CliError, clean
+from agenttrial.cli.text import CliError, clean, redact_conversation
 from agenttrial.cli.versions import SIDES, Versions
 from agenttrial.diff import diff_paths
 from agenttrial.evals import AnthropicJudge, Judge, JudgeResult, ScoreReport, score_results
@@ -184,6 +184,7 @@ async def _runs(job: Job, versions: Versions, interrupt: _Interrupt, quiet: bool
             max_cost_usd=settings.max_cost_usd,
             on_progress=on_progress,
             runs_dir=job.out_dir,
+            for_disk=redact_conversation,
         )
 
     if quiet or not sys.stderr.isatty():
@@ -234,6 +235,13 @@ def _shared(job: Job, versions: Versions) -> str | None:
     return None if roots is None else shared_files(roots, versions.modules)
 
 
+def _show_directories(job: Job) -> None:
+    old, new = job.layout.directories
+    if old != new:  # so that a wrong guess is visible
+        where = f"old starts in {old}, new starts in {new}"
+        print(clean(where, None), file=sys.stderr)
+
+
 async def _load(job: Job, versions: Versions, interrupt: _Interrupt) -> bool:
     """Both agents, checked before the first call costs anything. False after Ctrl+C."""
     try:
@@ -241,6 +249,8 @@ async def _load(job: Job, versions: Versions, interrupt: _Interrupt) -> bool:
     except asyncio.CancelledError:
         if not interrupt.count:
             raise
+    finally:
+        _show_directories(job)  # only now: a key that loading found is hidden in them
     if interrupt.count:
         return False
     try:
@@ -303,10 +313,6 @@ async def _pipeline(job: Job, quiet: bool, finish: Callable[[Report], None]) -> 
 
 def execute(job: Job, *, quiet: bool, finish: Callable[[Report], None]) -> int:
     """Run the job, save its report, hand it to `finish` and return the exit code."""
-    old, new = job.layout.directories
-    if old != new:  # so that a wrong guess is visible
-        where = f"old starts in {old}, new starts in {new}"
-        print(clean(where, None), file=sys.stderr)
     previous = signal.getsignal(signal.SIGINT)
     try:
         report = asyncio.run(_pipeline(job, quiet, finish))

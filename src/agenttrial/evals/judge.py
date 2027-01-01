@@ -15,6 +15,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Protocol
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from agenttrial.adapters.recorder import clean_text
 from agenttrial.evals.models import JudgeResult
 from agenttrial.format import Conversation
@@ -51,8 +53,17 @@ _NOT_IN_KEY: Any = {
 }
 
 
+class _Entry(BaseModel):
+    """All that is stored of an answer: its reason may quote the conversation or a key."""
+
+    # An entry with more, as older versions wrote them, is not valid: it is replaced.
+    model_config = ConfigDict(extra="forbid")
+
+    passed: bool = Field(strict=True)
+
+
 class JudgeCache:
-    """The judge's answers on disk, one JSON file for each different input."""
+    """Whether the judge passed, one JSON file for each different input."""
 
     def __init__(self, cache_dir: str | Path) -> None:
         self._dir = Path(cache_dir) / "judge"
@@ -71,9 +82,10 @@ class JudgeCache:
 
     def read(self, key: str) -> JudgeResult | None:
         try:
-            return JudgeResult.model_validate_json((self._dir / f"{key}.json").read_bytes())
+            entry = _Entry.model_validate_json((self._dir / f"{key}.json").read_bytes())
         except Exception:  # missing, unreadable or damaged: ask again
             return None
+        return JudgeResult(passed=entry.passed, reason="")
 
     def write(self, key: str, result: JudgeResult) -> None:
         try:
@@ -81,7 +93,7 @@ class JudgeCache:
             handle, temporary = tempfile.mkstemp(dir=self._dir, prefix=".", suffix=".tmp")
             try:
                 with os.fdopen(handle, "w", encoding="utf-8") as file:
-                    file.write(result.model_dump_json())
+                    file.write(_Entry(passed=result.passed).model_dump_json())
                 os.replace(temporary, self._dir / f"{key}.json")  # all of it, or nothing
             finally:
                 Path(temporary).unlink(missing_ok=True)  # already gone if all went well

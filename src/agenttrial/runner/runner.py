@@ -167,8 +167,10 @@ class _Suite:
         total: int,
         max_cost_usd: float | None,
         on_progress: Callable[[int, int], object] | None,
+        for_disk: Callable[[Conversation], Conversation] | None,
     ) -> None:
         self.store = store
+        self.for_disk = for_disk
         self.total = total
         self.max_cost_usd = max_cost_usd
         self.on_progress = on_progress
@@ -199,7 +201,8 @@ class _Suite:
         make, messages, test_id, run_index = run
         try:
             conversation = await make(messages, test_id, run_index)
-            self.store.save_conversation(conversation)
+            saved = conversation if self.for_disk is None else self.for_disk(conversation)
+            self.store.save_conversation(saved)
             self.kept.append(conversation)
             self.spent += conversation.cost_usd or 0
             self._report()
@@ -314,10 +317,13 @@ async def run_versions(
     max_cost_usd: float | None = None,
     on_progress: Callable[[int, int], object] | None = None,
     runs_dir: str | Path = ".agenttrial/runs",
+    for_disk: Callable[[Conversation], Conversation] | None = None,
 ) -> RunResults:
     """`run_suite` for runs that are made elsewhere. Not public API.
 
-    `run_timeout_s` is only checked here: whoever makes the runs applies it.
+    `run_timeout_s` is only checked here: whoever makes the runs applies it. With
+    `for_disk`, what it returns is saved for a run; the results keep the run as it is.
+    It must not change the version, test id or run index.
     """
     old_version, new_version = check_versions(old.name, new.name)
     if not isinstance(concurrency, int) or isinstance(concurrency, bool) or concurrency < 1:
@@ -347,6 +353,7 @@ async def run_versions(
         total=total,
         max_cost_usd=max_cost_usd,
         on_progress=on_progress,
+        for_disk=for_disk,
     )
     cancelled, unstarted = await state.run_all(_plan(tests, (old, new)), concurrency)
 

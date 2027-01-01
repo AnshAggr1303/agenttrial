@@ -5,10 +5,11 @@ from __future__ import annotations
 import contextlib
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from agenttrial.adapters.recorder import clean_text
+from agenttrial.format import Conversation
 
 _SECRET_NAME = re.compile(r"API_?KEY|(_KEY|_TOKEN|_SECRET|PASSWORD)$", re.IGNORECASE)
 # A shorter value is no key, and replacing it would garble ordinary words.
@@ -35,6 +36,17 @@ def _keys() -> set[str]:
 def remember_keys() -> None:
     """Keep hiding today's keys, also once the environment has changed."""
     _remembered.update(_keys())
+
+
+def known_keys() -> list[str]:
+    """For the command: what a version's process knows must be hidden, now or before."""
+    remember_keys()
+    return [key for key in _remembered if len(key) >= _MIN_SECRET]
+
+
+def learn_keys(keys: Iterable[str]) -> None:
+    """Hide the keys that a version's process knows. Only ever in memory."""
+    _remembered.update(keys)
 
 
 @contextlib.contextmanager
@@ -77,3 +89,19 @@ def redact_data(data: Any) -> Any:
     if isinstance(data, list):
         return [redact_data(item) for item in data]
     return data
+
+
+def redact_conversation(conversation: Conversation) -> Conversation:
+    """A copy for the disk: without keys in anything that the agent wrote.
+
+    The version, test id and run number stay, as they say where the run is saved.
+    """
+    data = conversation.model_dump()
+    for turn in data["turns"]:
+        turn["text"] = redact_data(turn["text"])
+        for call in turn["tool_calls"]:
+            # Field by field: a key may be a word like "result", which names a field.
+            for name in ("name", "args", "result", "error"):
+                call[name] = redact_data(call[name])
+    data["outcome"]["error"] = redact_data(data["outcome"]["error"])
+    return Conversation.model_validate(data)
