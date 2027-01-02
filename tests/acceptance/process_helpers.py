@@ -38,12 +38,15 @@ def note(event, side, **more):
     run = agenttrial.current_run()
     where = {{"test": run.test_id, "run": run.run_index}} if run else {{}}
     said = {{"event": event, "side": side, "pid": os.getpid(), "cwd": os.getcwd(), **where, **more}}
-    with open(LOG, "a") as log:  # a single short write, so lines of two processes don't mix
+    # A single short write, so lines of two processes don't mix. A reader can still see only
+    # the first part of it.
+    with open(LOG, "a") as log:
         log.write(json.dumps(said) + "\\n")
 
 
 def seen(event, side):
-    lines = map(json.loads, Path(LOG).read_text().splitlines())
+    # The last line may still be being written.
+    lines = map(json.loads, Path(LOG).read_text().split("\\n")[:-1])
     return sum(line["event"] == event and line["side"] == side for line in lines)
 
 
