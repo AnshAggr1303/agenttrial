@@ -17,4 +17,8 @@ Grade each item PASS or FAIL with one line of evidence:
 4. **API:** is the public surface small and consistent with the rest?
 5. **Safety:** no secrets logged, no new dependency without reason.
 
-End with **VERDICT: PASS** or **VERDICT: FAIL** and the top fixes, most important first.
+Only the blockers listed in CLAUDE.md make the verdict FAIL. For any other problem, open an
+issue with `gh issue create`, unless one exists, and let the PR proceed.
+
+End with **VERDICT: PASS** or **VERDICT: FAIL**, the blockers to fix, most important first,
+and links to the issues.

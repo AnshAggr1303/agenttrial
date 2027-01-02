@@ -59,8 +59,8 @@ def project(folder: Path, hanging: set[str]) -> list[str]:
 @pytest.mark.parametrize(
     ("hanging", "named"),
     [
-        ({"old"}, "the old version"),
-        ({"new"}, "the new version"),
+        pytest.param({"old"}, "the old version", marks=pytest.mark.slow),
+        pytest.param({"new"}, "the new version", marks=pytest.mark.slow),
         ({"old", "new"}, "the old and new versions"),
     ],
 )

@@ -741,6 +741,7 @@ async def test_rule5_cost_of_a_timed_out_run_counts_for_the_budget(is_async: boo
     assert_timed_out(conv)
 
 
+@pytest.mark.slow
 async def test_rule5_stuck_threads_do_not_delay_or_time_out_other_runs(tmp_path: Path):
     # More stuck threads than asyncio's own pool can have (32).
     release = threading.Event()
@@ -801,6 +802,7 @@ async def test_rule5_stuck_thread_gives_its_slot_back(tmp_path: Path):
 
 
 @pytest.mark.parametrize("concurrency", [1, 3])
+@pytest.mark.slow
 async def test_rule5_many_stuck_threads_in_a_row_leave_room_for_later_runs(
     concurrency: int, tmp_path: Path
 ):
@@ -906,8 +908,9 @@ async def test_rule5_timeouts_inside_the_agent_still_work(tmp_path: Path):
     assert [conv.turns[-1].text for conv in results.tests["t"].old] == ["fallback"] * 2
 
 
+@pytest.mark.slow
 async def test_rule5_and_8_agents_get_five_seconds_to_clean_up(tmp_path: Path):
-    """The one slow test: a timed-out and a cancelled suite, side by side."""
+    """A timed-out and a cancelled suite, side by side."""
     release = threading.Event()
     cleaned_up: list[str] = []
     started: list[str] = []
