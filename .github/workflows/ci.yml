@@ -4,10 +4,21 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # from nightly.yml
+    inputs:
+      slow:
+        description: Also run the tests marked slow
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+env:
+  # pytest reads this itself, so verify.sh stays the one command for every gate.
+  PYTEST_ADDOPTS: ${{ !inputs.slow && '-m "not slow"' || '' }}
+
+# Branch protection requires the checks "verify (<python>)" and "lowest": keep these names.
 jobs:
   verify:
     runs-on: ubuntu-latest

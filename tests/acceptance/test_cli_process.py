@@ -91,6 +91,7 @@ def test_interrupt_while_every_agent_waits(cli: Cli, start: Start):
 
 
 @pytest.mark.parametrize("delay", [0, 0.05, 0.3])
+@pytest.mark.slow
 def test_interrupt_at_any_moment(delay: float, cli: Cli, start: Start):
     quick = "import asyncio\nawait asyncio.sleep(0.01)\nreturn 'good'"
     cli.write("agents.py", agent_source(quick, quick))

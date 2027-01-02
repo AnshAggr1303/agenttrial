@@ -18,6 +18,8 @@ from functools import cache
 
 import pytest
 
+pytestmark = pytest.mark.slow
+
 SEED = 6
 SIMULATIONS = 2000
 

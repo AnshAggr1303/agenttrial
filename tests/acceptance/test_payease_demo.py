@@ -167,6 +167,7 @@ def did_well(test_id: str, path: list[str]) -> bool:
     ],
     ids=[FAILED_PAYMENT, BALANCE, DEBIT],
 )
+@pytest.mark.slow
 async def test_rule1_probabilities_are_not_tuned_to_the_seeds(
     test_id: str, old_range: tuple[float, float], new_range: tuple[float, float], load: Load
 ):
@@ -335,6 +336,7 @@ async def test_rule5_tools_answer_from_the_sample_data(load: Load):
         assert run.cost_usd
 
 
+@pytest.mark.slow
 async def test_rule5_v1_only_refunds_the_failed_payment(load: Load):
     v1 = load("agent").v1
     for run in await run_many(v1, messages_of(FAILED_PAYMENT), range(300), FAILED_PAYMENT):
@@ -346,6 +348,7 @@ async def test_rule5_v1_only_refunds_the_failed_payment(load: Load):
 
 
 @pytest.mark.parametrize("amount", [5000, 900], ids=["it succeeded", "no such payment"])
+@pytest.mark.slow
 async def test_rule5_v1_does_not_take_the_users_word(amount: int, load: Load):
     text = f"My Rs {amount} payment failed but the money got deducted"
     for run in await run_many(load("agent").v1, user(text), range(200)):
