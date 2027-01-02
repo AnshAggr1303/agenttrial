@@ -6,8 +6,8 @@
   appending to it, and crashed on a last line that was cut off. The agent really failed, and
   AgentTrial reported that correctly.
 - Evidence: the unmodified test failed 4 of 300 times on Linux with Python 3.11. Each time the
-  saved error was a `JSONDecodeError` from `seen()`. In a separate stress, reads were cut at
-  exactly 4096 and 8192 bytes: on Linux a read can see only the first part of a write that
+  saved error was a `JSONDecodeError` from `seen()`. In a separate stress, reads were cut almost
+  always at 4096 or 8192 bytes: on Linux a read can see only the first part of a write that
   crosses a 4096-byte page.
 - `seen()` now ignores an unfinished last line, as `events()` already did. A test cuts the last
   line at every position, so it doesn't depend on timing.
