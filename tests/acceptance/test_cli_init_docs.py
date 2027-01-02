@@ -251,8 +251,8 @@ def test_readme_shows_real_output(cli: Cli):
     assert "agenttrial run" in text
 
 
-def test_docs_install_from_github():
-    # `agenttrial` on PyPI is not this project, and `agenttrial-ai` isn't there yet.
+def test_docs_install_our_package():
+    # `agenttrial` on PyPI is someone else's package. Ours is `agenttrial-ai`, there or on GitHub.
     readme = ROOT / "README.md"
     docs = [file for file in (ROOT / "docs").rglob("*.md") if "specs" not in file.parts]
     command = re.compile(
@@ -260,8 +260,14 @@ def test_docs_install_from_github():
     )
     name = re.compile(r"(?<![\w/.-])agenttrial.*")
     source = re.compile(
-        r"agenttrial-ai(?:\[[^\]]*\])? @ git\+https://github\.com/AnshAggr1303/agenttrial(?![\w-])"
+        r"agenttrial-ai(?:\[[^\]]*\])?"
+        r"(?: @ git\+https://github\.com/AnshAggr1303/agenttrial(?![\w-])|(?![\w.\[-]|\s*@))"
     )
+    # The docs may hold no wrong name today, so show that the pattern would reject one.
+    for good in ("", "[anthropic]", "==0.1", "[anthropic]>=0.1"):
+        assert source.match(f"agenttrial-ai{good}")
+    for bad in ("", "[x]", "==1", "-ai2", "-ai @ git+https://github.com/other/agenttrial"):
+        assert not source.match(f"agenttrial{bad}")
     ours = set()
     for file in (readme, DEMO / "README.md", *docs):
         for line in command.findall(file.read_text(encoding="utf-8")):
@@ -269,6 +275,9 @@ def test_docs_install_from_github():
                 assert source.match(found[0]), f"{file.name}: {line}"
                 ours.add(file.name)
     assert {"README.md", "ci.md"} <= ours
+    text = readme.read_text(encoding="utf-8")
+    assert re.search(r"^pip install agenttrial-ai$", text, re.MULTILINE)
+    assert "on PyPI yet" not in " ".join(text.split())
 
 
 @pytest.mark.parametrize("name", ["docs/ci.md", "README.md"])

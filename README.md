@@ -25,18 +25,18 @@ regression from luck. AgentTrial can. A support bot gets a shorter prompt:
   exit 1: REGRESSION found
 ```
 
-This is real output of the [PayEase demo](examples/payease/README.md). Its agent is
+This is real output of the [PayEase demo](https://github.com/AnshAggr1303/agenttrial/blob/main/examples/payease/README.md). Its agent is
 **simulated**: no model is called, and the costs are made up.
 
 ## Quickstart
 
 ```bash
-pip install "agenttrial-ai @ git+https://github.com/AnshAggr1303/agenttrial"
+pip install agenttrial-ai
 agenttrial init      # writes tests.yaml and agenttrial.yaml, never over your files
 ```
 
-AgentTrial isn't on PyPI yet, so install it from GitHub as above. The package called
-`agenttrial` there is someone else's. You still `import agenttrial` and run `agenttrial`.
+On PyPI the name is `agenttrial-ai`: the package called `agenttrial` there is someone else's.
+You still `import agenttrial` and run `agenttrial`.
 
 Then write `agent.py` with your old and new agent, each with its own `version=` (these are
 stand-ins, both in one file):
@@ -70,8 +70,8 @@ uv run agenttrial run --config examples/payease/agenttrial.yaml
 ```
 
 `--details` says why, and `agenttrial report RUN_DIR` shows a saved run again.
-[docs/ci.md](docs/ci.md) runs it on every pull request, and
-[docs/json-report.md](docs/json-report.md) describes the `--json` report.
+[docs/ci.md](https://github.com/AnshAggr1303/agenttrial/blob/main/docs/ci.md) runs it on every pull request, and
+[docs/json-report.md](https://github.com/AnshAggr1303/agenttrial/blob/main/docs/json-report.md) describes the `--json` report.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -106,7 +106,7 @@ the two files are in different folders, the command asks for these two.
 Both versions still share the installed packages, `PYTHONPATH`, files read by absolute path,
 databases and network services. So changed dependencies are not compared: both versions get
 what is installed. Don't install your project itself when you compare two checkouts: a version
-could import the installed copy. [docs/ci.md](docs/ci.md#what-the-two-versions-share) says when
+could import the installed copy. [docs/ci.md](https://github.com/AnshAggr1303/agenttrial/blob/main/docs/ci.md#what-the-two-versions-share) says when
 the command refuses that, and what else it refuses.
 
 ## Make sure the versions are really different
@@ -161,7 +161,7 @@ The verdict (in Python: `decide(results, scores)`) compares old and new and give
 - `INSUFFICIENT_DATA`: a version has fewer than 5 runs that passed or failed.
 
 By default each test runs 20 times per version, and `RUN_MORE` is still common at that size.
-[ADR-0002](docs/adr/0002-verdict-statistics.md) explains the statistics and their limits.
+[ADR-0002](https://github.com/AnshAggr1303/agenttrial/blob/main/docs/adr/0002-verdict-statistics.md) explains the statistics and their limits.
 
 ## Limitations
 
@@ -217,8 +217,8 @@ uv run pre-commit install
 ./scripts/verify.sh   # lint, format, types, tests
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the design decisions in [docs/adr](docs/adr).
+See [CONTRIBUTING.md](https://github.com/AnshAggr1303/agenttrial/blob/main/CONTRIBUTING.md) and the design decisions in [docs/adr](https://github.com/AnshAggr1303/agenttrial/tree/main/docs/adr).
 
 ## License
 
-[Apache 2.0](LICENSE)
+[Apache 2.0](https://github.com/AnshAggr1303/agenttrial/blob/main/LICENSE)

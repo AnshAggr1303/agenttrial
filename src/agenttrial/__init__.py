@@ -32,7 +32,7 @@ from agenttrial.runner import RunResults, TestRuns, run_suite
 from agenttrial.suite import Expect, SuiteError, TestCase, TestSuite, load_suite
 from agenttrial.verdict import SuiteVerdict, TestVerdict, decide
 
-__version__ = "0.0.1"
+__version__ = "0.1.0a1"
 
 __all__ = [
     "SCHEMA_VERSION",
