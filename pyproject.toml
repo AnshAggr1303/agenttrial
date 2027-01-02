@@ -41,6 +41,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/agenttrial"]
 
+# Without this the sdist packs the whole repo, agent settings and tests included.
+[tool.hatch.build.targets.sdist]
+include = ["/src/agenttrial", "/CHANGELOG.md"]
+
 [dependency-groups]
 dev = [
     "pytest>=8.2",

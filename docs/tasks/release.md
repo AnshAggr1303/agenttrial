@@ -6,9 +6,12 @@
 - PyPI trusted publishing with the environment `pypi`, no API tokens.
 - The wheel that is tested is the one that is published.
 - The README installs from PyPI. [docs/ci.md](../ci.md) keeps the install from GitHub.
+- The README is also the PyPI page, so its links to repo files are absolute.
+- The sdist holds the package and the changelog, plus what Hatchling always adds.
 
 ## Rejected
-- Nothing yet.
+- Packing the whole repo in the sdist: it would publish agent settings and tests nobody needs
+  to install the package.
 
 ## Next
 The human:
