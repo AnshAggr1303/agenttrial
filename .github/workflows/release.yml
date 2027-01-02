@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Full version on purpose, as in ci.yml. No cache: a release must not use files that
+      # another workflow saved.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - run: uv build
+      - name: Install the wheel in a clean environment
+        run: |
+          uv venv "$RUNNER_TEMP/venv"
+          uv pip install --python "$RUNNER_TEMP/venv/bin/python" dist/*.whl
+      # Outside the checkout, so that only the installed wheel can be imported.
+      - name: Test the wheel and check the version
+        working-directory: ${{ runner.temp }}
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          venv/bin/agenttrial --help
+          venv/bin/python -I - <<'EOF'
+          import os
+          import sys
+          from importlib.metadata import version
+
+          import agenttrial
+
+          tag = os.environ["TAG"]
+          package = version("agenttrial-ai")
+          module = agenttrial.__version__
+          if not (tag == f"v{package}" and module == package):
+              sys.exit(
+                  f"Version mismatch: release tag {tag!r}, package version {package!r}, "
+                  f"__version__ {module!r}. The tag must be 'v' plus the version, "
+                  "and the two versions must be equal."
+              )
+          EOF
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    # The id token is how PyPI trusts this workflow, so no API token is needed.
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@v1.14.3

@@ -1,6 +1,6 @@
 [project]
 name = "agenttrial-ai"
-version = "0.0.1"
+version = "0.1.0a1"
 description = "Put every agent change on trial: real regression, noise, or run more."
 readme = "README.md"
 license = "Apache-2.0"

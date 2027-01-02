@@ -20,7 +20,7 @@ body:
     id: version
     attributes:
       label: AgentTrial and Python version
-      placeholder: "agenttrial 0.0.1, Python 3.12"
+      placeholder: "agenttrial 0.1.0a1, Python 3.12"
   - type: textarea
     id: logs
     attributes:

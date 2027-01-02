@@ -31,12 +31,12 @@ This is real output of the [PayEase demo](examples/payease/README.md). Its agent
 ## Quickstart
 
 ```bash
-pip install "agenttrial-ai @ git+https://github.com/AnshAggr1303/agenttrial"
+pip install agenttrial-ai
 agenttrial init      # writes tests.yaml and agenttrial.yaml, never over your files
 ```
 
-AgentTrial isn't on PyPI yet, so install it from GitHub as above. The package called
-`agenttrial` there is someone else's. You still `import agenttrial` and run `agenttrial`.
+On PyPI the name is `agenttrial-ai`: the package called `agenttrial` there is someone else's.
+You still `import agenttrial` and run `agenttrial`.
 
 Then write `agent.py` with your old and new agent, each with its own `version=` (these are
 stand-ins, both in one file):
